@@ -77,7 +77,7 @@ final class StemSplitterTests: XCTestCase {
                 let out = URL(fileURLWithPath: call.arguments[2])
                 try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
                 for stem in call.arguments[5].split(separator: ",") { try? Data([1, 2]).write(to: out.appendingPathComponent("\(stem).f32")) }
-                return .ok("PROGRESS vocals 50\nDONE vocals \(out.path)/vocals.f32\nPROGRESS drums 100\nDONE drums \(out.path)/drums.f32\n")
+                return .ok("PROGRESS vocals [THREAD 0] ( 50.000%) x\nDONE vocals \(out.path)/vocals.f32\nPROGRESS drums [THREAD 0] (100.000%) x\nDONE drums \(out.path)/drums.f32\n")
             }
             if call.executable == "ffmpeg", let last = call.arguments.last, last.hasSuffix(".mp3") {
                 try? Data([3]).write(to: URL(fileURLWithPath: last))
@@ -94,7 +94,8 @@ final class StemSplitterTests: XCTestCase {
         XCTAssertEqual(made[.vocals]?.lastPathComponent, "01 - A - B [Vocals].mp3")
         XCTAssertEqual(made[.drums]?.lastPathComponent, "01 - A - B [Drums].mp3")
         XCTAssertTrue(FileManager.default.fileExists(atPath: made[.vocals]!.path))
-        XCTAssertEqual(progress.lines, ["vocals 0.5", "drums 1.0", "vocals 1.0", "drums 1.0"])
+        // Four threads: one at 50 % is 12.5 % of the song; the next stem starts over, so one at 100 % is 25 %.
+        XCTAssertEqual(progress.lines, ["vocals 0.125", "drums 0.25", "vocals 1.0", "drums 1.0"])
 
         let calls = runner.calls
         XCTAssertEqual(calls.map(\.executable), ["ffmpeg", "setlist-demucs", "ffmpeg", "ffmpeg"])
@@ -106,6 +107,27 @@ final class StemSplitterTests: XCTestCase {
         // Nothing temporary is left in the song's folder.
         let left = try FileManager.default.contentsOfDirectory(atPath: dir.path).filter { $0.hasPrefix(".") }
         XCTAssertEqual(left, [])
+    }
+
+    func testFastModeProgressCountsForEveryStemAndAveragesThreads() async throws {
+        let runner = FakeRunner()
+        runner.fallback = { call in
+            if call.executable == "setlist-demucs" {
+                let out = URL(fileURLWithPath: call.arguments[2])
+                try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+                for stem in call.arguments[5].split(separator: ",") { try? Data([1]).write(to: out.appendingPathComponent("\(stem).f32")) }
+                return .ok("PROGRESS all [THREAD 0] ( 50.000%) x\nPROGRESS all [THREAD 1] ( 10.000%) x\nDONE vocals a\nDONE bass b\n")
+            }
+            if call.executable == "ffmpeg", let last = call.arguments.last, last.hasSuffix(".mp3") { try? Data([3]).write(to: URL(fileURLWithPath: last)) }
+            return .ok()
+        }
+        let song = dir.appendingPathComponent("01 - A - B.mp3")
+        try Data([0]).write(to: song)
+        let splitter = StemSplitter(runner: runner, locator: try TestTools.locator(), modelDirectory: dir)
+        let progress = LineCollector()
+        _ = try await splitter.split(file: song, stems: [.vocals, .bass], quality: .fast, threads: 2, tags: [:]) { progress.append("\($0.rawValue) \($1)") }
+        // One thread at 50 %: the song is 25 % done; then 50 and 10 average to 30 %. Reported for both stems.
+        XCTAssertEqual(Array(progress.lines.prefix(4)), ["vocals 0.25", "bass 0.25", "vocals 0.3", "bass 0.3"])
     }
 
     func testFastQualityPassesFastAndFailureLeavesNoStems() async throws {
@@ -120,5 +142,67 @@ final class StemSplitterTests: XCTestCase {
         } catch {}
         XCTAssertEqual(runner.calls[1].arguments[4], "fast")
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: dir.path), ["01 - A - B.mp3"])
+    }
+}
+
+final class FFmpegEncodeTests: XCTestCase {
+    func testEncodeMP3PassesTagsAndQuality() async throws {
+        let runner = FakeRunner()
+        runner.fallback = { call in
+            if let last = call.arguments.last, last.hasSuffix(".mp3") { try? Data([1]).write(to: URL(fileURLWithPath: last)) }
+            return .ok()
+        }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("FFmpegEncode-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let ffmpeg = FFmpeg(runner: runner, locator: try TestTools.locator())
+        let out = dir.appendingPathComponent("x (9A).mp3")
+        try await ffmpeg.encodeMP3(input: dir.appendingPathComponent("x.wav"), output: out, tags: ["title": "x (9A)", "TKEY": "Em", "TBPM": "125"])
+        let args = runner.calls[0].arguments
+        XCTAssertEqual(args.last, out.path)
+        XCTAssertTrue(args.contains("libmp3lame") && args.contains("-q:a"))
+        XCTAssertTrue(args.contains("title=x (9A)") && args.contains("TKEY=Em") && args.contains("TBPM=125"))
+    }
+
+    func testEncodeMP3Failure() async throws {
+        let runner = FakeRunner(results: [.fail("bad input")])
+        let ffmpeg = FFmpeg(runner: runner, locator: try TestTools.locator())
+        do {
+            try await ffmpeg.encodeMP3(input: URL(fileURLWithPath: "/tmp/in.wav"), output: URL(fileURLWithPath: "/tmp/out.mp3"), tags: [:])
+            XCTFail("must throw")
+        } catch let ToolError.failed(tool, _, stderr) {
+            XCTAssertEqual(tool, .ffmpeg)
+            XCTAssertEqual(stderr, "bad input")
+        }
+    }
+}
+
+/// Runs the real splitter on a real song: `SETLIST_STEMS_LIVE=<song.mp3>` with `SETLIST_MODELS_DIR` set.
+final class StemSplitterLiveTests: XCTestCase {
+    func testSplitsOneStemWithTheRealTools() async throws {
+        guard let song = ProcessInfo.processInfo.environment["SETLIST_STEMS_LIVE"],
+              let models = ProcessInfo.processInfo.environment["SETLIST_MODELS_DIR"] else {
+            throw XCTSkip("Set SETLIST_STEMS_LIVE=<song.mp3> and SETLIST_MODELS_DIR to run.")
+        }
+        let repoBin = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("bin")
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("StemLive-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let copy = dir.appendingPathComponent("01 - Test - Song.mp3")
+        try FileManager.default.copyItem(at: URL(fileURLWithPath: song), to: copy)
+        let splitter = StemSplitter(runner: ProcessRunner(), locator: ToolLocator(overrideDir: nil, bundleBinDir: repoBin, searchPaths: []),
+                                    modelDirectory: URL(fileURLWithPath: models))
+        let seen = LineCollector()
+        let made = try await splitter.split(file: copy, stems: [.bass], quality: .fast, threads: 6, tags: ["TBPM": "125"]) { kind, f in
+            seen.append("\(kind.rawValue) \(Int(f * 100))")
+        }
+        let out = try XCTUnwrap(made[.bass])
+        XCTAssertEqual(out.lastPathComponent, "01 - Test - Song [Bass].mp3")
+        let size = try XCTUnwrap(FileManager.default.attributesOfItem(atPath: out.path)[.size] as? Int)
+        XCTAssertGreaterThan(size, 1_000_000, "a real MP3 came out")
+        XCTAssertTrue(seen.lines.count > 3, "progress arrived: \(seen.lines.prefix(5))")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: dir.path).filter { $0.hasPrefix(".") }, [], "no temp files left")
+        print("LIVE STEM:", out.path, size, "bytes; progress lines:", seen.lines.count)
     }
 }

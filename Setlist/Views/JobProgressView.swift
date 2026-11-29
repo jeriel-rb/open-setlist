@@ -5,7 +5,7 @@ struct JobProgressView: View {
     @Environment(AppModel.self) private var model
     @Environment(Player.self) private var player
     let job: Job
-    @State private var selectedTracks = Set<Track.ID>()
+    @State private var selectedTracks = Set<TrackRow.ID>()
     /// The song being renamed from the right-click menu, and the name being typed for it.
     @State private var renaming: Track?
     @State private var newTrackName = ""
@@ -15,7 +15,7 @@ struct JobProgressView: View {
     /// Set by an arrow key, so the row it moves to is played when a song is already playing.
     @State private var movedByArrow = false
     /// Click a column header to sort by it; click again to reverse.
-    @State private var sortOrder = [KeyPathComparator(\Track.index)]
+    @State private var sortOrder = [KeyPathComparator(\TrackRow.index)]
     @State private var title = ""
     @State private var titleHovered = false
     @FocusState private var titleFocused: Bool
@@ -124,113 +124,128 @@ struct JobProgressView: View {
                 ProgressView(value: Double(finished), total: Double(max(job.tracks.count, 1)))
             }
 
-            Table(shownTracks.sorted(using: sortOrder), selection: $selectedTracks, sortOrder: $sortOrder) {
-                TableColumn("", value: \.statusRank) { track in
-                    StatusIcon(status: track.status)
-                }
-                .width(22)
-                TableColumn("#", value: \.index) { track in
-                    Text(String(format: "%02d", track.index)).monospacedDigit().foregroundStyle(.secondary)
-                }
-                .width(32)
-                TableColumn("Time", value: \.startOrLast) { track in
-                    Text(track.start.map(JobStore.timestamp) ?? "").monospacedDigit().foregroundStyle(.secondary)
-                }
-                .width(job.kind == .youtubeSet ? 64 : 0)
-                TableColumn("Track", value: \.displayName) { track in
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(track.displayName).lineLimit(1)
-                        if let activity = track.activity, track.status.isActive {
-                            HStack(spacing: 4) {
-                                ProgressView().controlSize(.mini)
-                                Text(activity + "…")
-                            }
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        } else if track.status == .done, model.file(of: track, in: job) == nil {
-                            Text("The file is no longer in the folder (deleted, moved or renamed outside the app).")
-                                .font(.caption).foregroundStyle(.orange).lineLimit(1)
-                        } else if let note = track.note, !note.isEmpty {
-                            Text(note).font(.caption).foregroundStyle(track.status == .failed ? .red : .secondary).lineLimit(1)
-                        }
+            Table(of: TrackRow.self, selection: $selectedTracks, sortOrder: $sortOrder) {
+                TableColumn("", value: \.statusRank) { row in
+                    if let derived = row.derived {
+                        DerivedStatusIcon(status: derived.status)
+                    } else {
+                        StatusIcon(status: row.track.status)
                     }
                 }
-                TableColumn("BPM", value: \.bpmOrLast) { track in
-                    Text(track.bpm.map(String.init) ?? "").monospacedDigit().foregroundStyle(.secondary)
+                .width(22)
+                TableColumn("#", value: \.index) { row in
+                    if row.derived == nil {
+                        Text(String(format: "%02d", row.track.index)).monospacedDigit().foregroundStyle(.secondary)
+                    }
+                }
+                .width(32)
+                TableColumn("Time", value: \.startOrLast) { row in
+                    if row.derived == nil {
+                        Text(row.track.start.map(JobStore.timestamp) ?? "").monospacedDigit().foregroundStyle(.secondary)
+                    }
+                }
+                .width(job.kind == .youtubeSet ? 64 : 0)
+                TableColumn("Track", value: \.displayName) { row in
+                    TrackNameCell(row: row, job: job)
+                }
+                TableColumn("BPM", value: \.bpmOrLast) { row in
+                    Text(row.bpmText).monospacedDigit().foregroundStyle(.secondary)
                 }
                 .width(44)
-                TableColumn("Key", value: \.camelotRank) { track in
-                    if let key = track.key {
-                        Text(key)
-                            .font(.caption.weight(.semibold).monospacedDigit())
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(CamelotColor.color(for: key).opacity(0.22), in: Capsule())
-                            .help(track.keyName ?? key)
+                TableColumn("Key", value: \.camelotRank) { row in
+                    if let key = row.key {
+                        KeyBadge(key: key).help(row.derived == nil ? (row.track.keyName ?? key) : KeyBadge.name(of: key))
                     }
                 }
                 .width(48)
-                TableColumn("Cues", value: \.cueCount) { track in
-                    CuesCell(track: track, findsCues: job.findsCues ?? false)
+                TableColumn("Cues", value: \.cueCount) { row in
+                    if row.derived == nil { CuesCell(track: row.track, findsCues: job.findsCues ?? false) }
                 }
                 .width(52)
-                TableColumn("Match", value: \.confidence.rawValue) { track in
-                    ConfidenceBadge(confidence: track.confidence, note: track.note)
+                TableColumn("Match", value: \.confidenceRank) { row in
+                    if row.derived == nil { ConfidenceBadge(confidence: row.track.confidence, note: row.track.note) }
                 }
                 .width(130)
-                TableColumn("Source", value: \.sourceLabel) { track in
-                    if let address = track.knownSource, let url = URL(string: address) {
-                        Link(track.sourceLabel, destination: url)
+                TableColumn("Source", value: \.sourceLabel) { row in
+                    if row.derived == nil, let address = row.track.knownSource, let url = URL(string: address) {
+                        Link(row.track.sourceLabel, destination: url)
                             .help("Open \(address)")
                     }
                 }
                 .width(84)
+            } rows: {
+                ForEach(rows) { row in
+                    if let children = row.children {
+                        DisclosureTableRow(row) { ForEach(children) { TableRow($0) } }
+                    } else {
+                        TableRow(row)
+                    }
+                }
             }
             .tableStyle(.inset(alternatesRowBackgrounds: true))
             // Double-click (the primary action) previews a downloaded song in the mini player.
-            .contextMenu(forSelectionType: Track.ID.self) { ids in
-                let chosen = job.tracks.filter { ids.contains($0.id) }
-                let files = chosen.compactMap { model.file(of: $0, in: job) }
-                if chosen.count == 1, let track = chosen.first {
-                    if !files.isEmpty { Button("Play") { play(track) } }
-                    Button("Rename…") {
-                        newTrackName = track.displayName
-                        renaming = track
+            .contextMenu(forSelectionType: TrackRow.ID.self) { ids in
+                let picked = allRows.filter { ids.contains($0.id) }
+                let songs = picked.filter { $0.derived == nil }.map(\.track)
+                let copies = picked.filter { $0.derived != nil }
+                let files = picked.compactMap { file(of: $0) }
+                let withFiles = songs.filter { model.file(of: $0, in: job) != nil }
+                if picked.count == 1, let row = picked.first {
+                    if !files.isEmpty { Button("Play") { play(row) } }
+                    if let track = songs.first {
+                        Button("Rename…") {
+                            newTrackName = track.displayName
+                            renaming = track
+                        }
+                        .disabled(!model.canEditTracks(of: job))
                     }
-                    .disabled(!model.canEditTracks(of: job))
                 }
                 if !files.isEmpty {
                     Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting(files) }
-                    Button("Find Hot Cues") { model.findCues(for: Set(chosen.map(\.id)), in: job) }
-                        .disabled(!model.canEditTracks(of: job))
                 }
-                if !chosen.isEmpty {
+                if !withFiles.isEmpty {
+                    Button("Find Hot Cues") { model.findCues(for: Set(withFiles.map(\.id)), in: job) }
+                        .disabled(!model.canEditTracks(of: job))
                     Divider()
-                    Button(chosen.count == 1 ? "Delete" : "Delete \(chosen.count) Songs", role: .destructive) {
-                        model.delete(chosen, from: job)
+                    Button("Extract Stems…") { model.extractRequest = (job, withFiles) }
+                        .disabled(!model.canEditTracks(of: job))
+                    if withFiles.count == 1, let track = withFiles.first {
+                        Button("Change Key…") { model.keyRequest = (job, track) }
+                            .disabled(!model.canEditTracks(of: job) || track.key == nil)
+                            .help(track.key == nil ? "The song's key is not known yet." : "")
+                    }
+                }
+                if !picked.isEmpty {
+                    Divider()
+                    Button(deleteTitle(songs: songs.count, copies: copies.count), role: .destructive) {
+                        if !copies.isEmpty { model.deleteDerived(Set(copies.compactMap(\.derived?.id)), in: job) }
+                        if !songs.isEmpty { model.delete(songs, from: job) }
                         selectedTracks.subtract(ids)
                     }
                     .disabled(!model.canEditTracks(of: job))
                 }
             } primaryAction: { ids in
-                if let track = job.tracks.first(where: { ids.contains($0.id) }) { play(track) }
+                if let row = allRows.first(where: { ids.contains($0.id) }) { play(row) }
             }
             // ⌘⌫ moves the selected songs to the Trash, as in Finder.
             .onKeyPress(.delete, phases: .down) { press in
                 guard press.modifiers.contains(.command), model.canEditTracks(of: job) else { return .ignored }
-                let chosen = job.tracks.filter { selectedTracks.contains($0.id) }
-                guard !chosen.isEmpty else { return .ignored }
-                model.delete(chosen, from: job)
+                let picked = allRows.filter { selectedTracks.contains($0.id) }
+                guard !picked.isEmpty else { return .ignored }
+                let copies = picked.compactMap(\.derived?.id)
+                if !copies.isEmpty { model.deleteDerived(Set(copies), in: job) }
+                let songs = picked.filter { $0.derived == nil }.map(\.track)
+                if !songs.isEmpty { model.delete(songs, from: job) }
                 selectedTracks.removeAll()
                 return .handled
             }
             // Space plays the selected song, or pauses and resumes it when it is the one playing.
             .onKeyPress(.space) {
-                guard let track = selectedTrack else { return .ignored }
-                if let file = model.file(of: track, in: job), file == player.fileURL {
+                guard let row = selectedRow else { return .ignored }
+                if let file = file(of: row), file == player.fileURL {
                     player.toggle()
                 } else {
-                    play(track)
+                    play(row)
                 }
                 return .handled
             }
@@ -245,7 +260,7 @@ struct JobProgressView: View {
             // next section (intro, build-up, drop). With Shift it is 1 bar, for lining up exactly.
             .onKeyPress(keys: [.leftArrow, .rightArrow]) { press in
                 guard let playing = player.fileURL else { return .ignored }
-                let track = job.tracks.first { model.file(of: $0, in: job) == playing } ?? selectedTrack
+                let track = allRows.first { file(of: $0) == playing }?.track ?? selectedRow?.track
                 let length = (track ?? Track(index: 0, query: "")).seconds(forBars: press.modifiers.contains(.shift) ? 1 : 8)
                 let target = player.currentTime + (press.key == .rightArrow ? length : -length)
                 player.seek(to: min(target, max(0, player.duration - 1)))
@@ -254,7 +269,7 @@ struct JobProgressView: View {
             .onChange(of: selectedTracks) { _, _ in
                 guard movedByArrow else { return }
                 movedByArrow = false
-                if player.isPlaying, let track = selectedTrack, model.file(of: track, in: job) != nil { play(track) }
+                if player.isPlaying, let row = selectedRow, file(of: row) != nil { play(row) }
             }
         }
         .padding(20)
@@ -297,21 +312,50 @@ struct JobProgressView: View {
         }
     }
 
-    /// The one selected song, when exactly one is selected.
-    private var selectedTrack: Track? {
-        guard selectedTracks.count == 1, let id = selectedTracks.first else { return nil }
-        return job.tracks.first { $0.id == id }
+    /// The songs shown, sorted as the table asks, each with its stems and key copies underneath.
+    private var rows: [TrackRow] {
+        shownTracks.map { track in
+            let children = (track.derived ?? []).map { TrackRow(track: track, derived: $0, children: nil) }
+            return TrackRow(track: track, derived: nil, children: children.isEmpty ? nil : children)
+        }
+        .sorted(using: sortOrder)
     }
 
-    private func play(_ track: Track) {
-        guard let file = model.file(of: track, in: job) else {
-            if track.status == .done { model.errorMessage = "The file for “\(track.displayName)” is no longer in the job folder." }
+    /// Every row, songs and their copies, flat.
+    private var allRows: [TrackRow] {
+        rows.flatMap { [$0] + ($0.children ?? []) }
+    }
+
+    /// The one selected row, when exactly one is selected.
+    private var selectedRow: TrackRow? {
+        guard selectedTracks.count == 1, let id = selectedTracks.first else { return nil }
+        return allRows.first { $0.id == id }
+    }
+
+    private func file(of row: TrackRow) -> URL? {
+        if let derived = row.derived { return model.file(of: derived, in: job) }
+        return model.file(of: row.track, in: job)
+    }
+
+    private func deleteTitle(songs: Int, copies: Int) -> String {
+        switch (songs, copies) {
+        case (1, 0): "Delete"
+        case (_, 0): "Delete \(songs) Songs"
+        case (0, 1): "Delete Copy"
+        case (0, _): "Delete \(copies) Copies"
+        default: "Delete \(songs + copies) Items"
+        }
+    }
+
+    private func play(_ row: TrackRow) {
+        guard let file = file(of: row) else {
+            if row.track.status == .done { model.errorMessage = "The file for “\(row.displayName)” is no longer in the job folder." }
             return
         }
         do {
             try player.play(file, title: file.deletingPathExtension().lastPathComponent)
         } catch {
-            model.errorMessage = "Could not play “\(track.displayName)”: \(error.localizedDescription)"
+            model.errorMessage = "Could not play “\(row.displayName)”: \(error.localizedDescription)"
         }
     }
 
@@ -427,6 +471,92 @@ struct MixStatusView: View {
         case .identifying, .finished:
             guard let duration = mix.duration, let progress = mix.identifyProgress else { return "" }
             return "\(JobStore.timestamp(duration * progress)) of \(JobStore.timestamp(duration))"
+        }
+    }
+}
+
+/// A line of the songs table: a song, or one of its stems or key copies underneath it.
+struct TrackRow: Identifiable {
+    let track: Track
+    let derived: DerivedFile?
+    let children: [TrackRow]?
+
+    var id: UUID { derived?.id ?? track.id }
+    var displayName: String { derived.map { track.displayName + $0.kind.suffix } ?? track.displayName }
+    var bpm: Int? { derived.map { $0.bpm ?? track.bpm } ?? track.bpm }
+    var bpmText: String { bpm.map { String($0) } ?? "" }
+    var key: String? { derived.map { $0.key ?? track.key } ?? track.key }
+    // Sort keys: a copy sorts with its song.
+    var statusRank: String { track.statusRank }
+    var index: Int { track.index }
+    var startOrLast: Double { track.startOrLast }
+    var bpmOrLast: Int { track.bpmOrLast }
+    var camelotRank: Int { track.camelotRank }
+    var cueCount: Int { track.cueCount }
+    var confidenceRank: String { track.confidence.rawValue }
+    var sourceLabel: String { track.sourceLabel }
+}
+
+extension DerivedKind {
+    var icon: String {
+        switch self {
+        case .stem(.vocals): "music.mic"
+        case .stem(.drums): "circle.grid.cross"
+        case .stem(.bass): "waveform.path"
+        case .stem(.other): "pianokeys"
+        case .key: "tuningfork"
+        }
+    }
+}
+
+/// The Track column: the song's name and what is happening to it, or a copy's kind and state.
+private struct TrackNameCell: View {
+    @Environment(AppModel.self) private var model
+    let row: TrackRow
+    let job: Job
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            if let derived = row.derived {
+                HStack(spacing: 6) {
+                    Image(systemName: derived.kind.icon).foregroundStyle(.secondary).font(.caption)
+                    Text(derived.kind.displayName).lineLimit(1)
+                }
+                if let note = derived.note, !note.isEmpty {
+                    Text(note).font(.caption).foregroundStyle(derived.status == .failed ? .red : .secondary).lineLimit(1)
+                } else if derived.status == .done, model.file(of: derived, in: job) == nil {
+                    Text("The file is no longer in the folder.").font(.caption).foregroundStyle(.orange).lineLimit(1)
+                }
+            } else {
+                let track = row.track
+                Text(track.displayName).lineLimit(1)
+                if let activity = track.activity, track.status.isActive || model.isBusy(job) {
+                    HStack(spacing: 4) {
+                        ProgressView().controlSize(.mini)
+                        Text(activity + "…")
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                } else if track.status == .done, model.file(of: track, in: job) == nil {
+                    Text("The file is no longer in the folder (deleted, moved or renamed outside the app).")
+                        .font(.caption).foregroundStyle(.orange).lineLimit(1)
+                } else if let note = track.note, !note.isEmpty {
+                    Text(note).font(.caption).foregroundStyle(track.status == .failed ? .red : .secondary).lineLimit(1)
+                }
+            }
+        }
+    }
+}
+
+/// The status mark of a stem or key copy.
+private struct DerivedStatusIcon: View {
+    let status: DerivedStatus
+
+    var body: some View {
+        switch status {
+        case .working: ProgressView().controlSize(.mini)
+        case .done: Image(systemName: "arrow.turn.down.right").foregroundStyle(.secondary).font(.caption)
+        case .failed: Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.red)
         }
     }
 }

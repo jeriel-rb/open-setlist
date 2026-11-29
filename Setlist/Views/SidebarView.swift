@@ -54,6 +54,9 @@ struct SidebarView: View {
                         if model.isRekordboxInstalled {
                             Button("Open in rekordbox") { model.openInRekordbox() }
                         }
+                        if !model.derivedQueue.filter({ $0.jobID == job.id }).isEmpty {
+                            Button("Stop Waiting Stem Work") { model.cancelDerivedWork(in: job) }
+                        }
                         if !model.isRunning(job), job.retryableCount > 0 {
                             Button("Retry \(job.retryableCount) Failed") { model.retry(job) }
                         }

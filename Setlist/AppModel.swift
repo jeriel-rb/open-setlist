@@ -107,6 +107,10 @@ final class AppModel {
     }
     /// The download bar's Hot cues box: applies to the next download only, then goes back to the default.
     var hotCuesForNextDownload: Bool
+    /// Which Demucs models split songs: the fine-tuned set or the plain one.
+    var stemQuality: StemQuality {
+        didSet { defaults.set(stemQuality.rawValue, forKey: Keys.stemQuality) }
+    }
     var appearance: AppAppearance {
         didSet {
             defaults.set(appearance.rawValue, forKey: Keys.appearance)
@@ -139,6 +143,7 @@ final class AppModel {
         static let cuePattern = "cuePattern"
         static let hotCuesByDefault = "hotCuesByDefault"
         static let onboardingDone = "onboardingDone"
+        static let stemQuality = "stemQuality"
     }
 
     /// yt-dlp is killed if it prints nothing for this long, so one dead connection cannot hang a job.
@@ -163,6 +168,7 @@ final class AppModel {
         let hotCues = defaults.object(forKey: Keys.hotCuesByDefault) as? Bool ?? true
         self.hotCuesByDefault = hotCues
         self.hotCuesForNextDownload = hotCues
+        self.stemQuality = defaults.string(forKey: Keys.stemQuality).flatMap(StemQuality.init) ?? .best
         #if DEBUG
         self.rekordboxSettingsFile = defaults.string(forKey: "rekordboxSettingsFile").map { URL(fileURLWithPath: $0) }
             ?? RekordboxSettings.defaultFile
@@ -697,9 +703,187 @@ final class AppModel {
     /// Jobs whose hot cues are being found right now.
     private(set) var findingCues: Set<UUID> = []
 
-    /// True while a job downloads or has its hot cues found: its files must not move or change meanwhile.
+    /// True while a job downloads, has its hot cues found, or has stems or key copies being made: its
+    /// files must not move or change meanwhile.
     func isBusy(_ job: Job) -> Bool {
-        isRunning(job) || findingCues.contains(job.id)
+        isRunning(job) || findingCues.contains(job.id) || derivedQueue.contains { $0.jobID == job.id } || currentDerived?.jobID == job.id
+    }
+
+    // MARK: Stems and key copies
+
+    /// One song's worth of work for the splitter or the key shifter.
+    struct DerivedTask: Equatable {
+        enum Work: Equatable {
+            case stems([StemKind], StemQuality)
+            case key(String)
+        }
+        let jobID: UUID
+        let trackID: UUID
+        let work: Work
+    }
+
+    /// Waiting work, in order. One task runs at a time: splitting uses every core.
+    private(set) var derivedQueue: [DerivedTask] = []
+    private(set) var currentDerived: DerivedTask?
+    private var derivedWorker: Task<Void, Never>?
+    /// The sheet asking which stems to make, for these songs.
+    var extractRequest: (job: Job, tracks: [Track])?
+    /// The sheet asking which key to make a copy in.
+    var keyRequest: (job: Job, track: Track)?
+    /// The model file being fetched and how far along it is, while one downloads.
+    private(set) var modelDownload: (name: String, fraction: Double)?
+
+    var stemModels: StemModels { StemModels() }
+
+    /// Where a song's stem or key copy is, when its file exists.
+    func file(of derived: DerivedFile, in job: Job) -> URL? {
+        guard let dir = directory(of: job) else { return nil }
+        let url = dir.appendingPathComponent(derived.fileName)
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    }
+
+    /// Takes stems or key copies out of their songs and moves their files to the Trash.
+    func deleteDerived(_ ids: Set<UUID>, in job: Job) {
+        guard let i = jobs.firstIndex(where: { $0.id == job.id }), canEditTracks(of: jobs[i]) else { return }
+        var updated = jobs[i]
+        for id in ids {
+            do { try store.deleteDerived(id, from: &updated) } catch { errorMessage = error.localizedDescription }
+        }
+        jobs[i] = updated
+        syncRekordbox()
+    }
+
+    /// Fetches the model files `quality` still needs, one after another, reporting through `modelDownload`.
+    func downloadModels(for quality: StemQuality) async throws {
+        let models = stemModels
+        for file in models.missing(for: quality) {
+            modelDownload = (file.name, 0)
+            do {
+                try await models.download(file) { fraction in
+                    Task { @MainActor in self.modelDownload = (file.name, fraction) }
+                }
+            } catch {
+                modelDownload = nil
+                throw error
+            }
+        }
+        modelDownload = nil
+    }
+
+    /// Queues stems for every song that has a file. The sheet has already made sure the models are there.
+    func extractStems(_ stems: [StemKind], from tracks: [Track], in job: Job) {
+        let tasks = tracks.filter { file(of: $0, in: job) != nil }
+            .map { DerivedTask(jobID: job.id, trackID: $0.id, work: .stems(stems, stemQuality)) }
+        enqueue(tasks)
+    }
+
+    /// Queues a copy of the song in `camelot`.
+    func changeKey(of track: Track, in job: Job, to camelot: String) {
+        guard file(of: track, in: job) != nil else { return }
+        enqueue([DerivedTask(jobID: job.id, trackID: track.id, work: .key(camelot))])
+    }
+
+    private func enqueue(_ tasks: [DerivedTask]) {
+        derivedQueue += tasks.filter { task in !derivedQueue.contains(task) && currentDerived != task }
+        guard derivedWorker == nil else { return }
+        derivedWorker = Task { @MainActor in
+            while !derivedQueue.isEmpty {
+                let task = derivedQueue.removeFirst()
+                currentDerived = task
+                await perform(task)
+                currentDerived = nil
+            }
+            derivedWorker = nil
+        }
+    }
+
+    /// Drops the waiting work for a job; the song being worked on finishes.
+    func cancelDerivedWork(in job: Job) {
+        derivedQueue.removeAll { $0.jobID == job.id }
+    }
+
+    private func perform(_ task: DerivedTask) async {
+        guard let job = self.job(id: task.jobID), let track = job.tracks.first(where: { $0.id == task.trackID }),
+              let file = file(of: track, in: job) else { return }
+        let kinds: [DerivedKind]
+        switch task.work {
+        case let .stems(stems, _): kinds = stems.map { .stem($0) }
+        case let .key(camelot): kinds = [.key(camelot: camelot)]
+        }
+        // Start every entry as working; an earlier copy of the same kind is replaced.
+        updateTrack(track.id, in: job.id) { t in
+            var derived = (t.derived ?? []).filter { !kinds.contains($0.kind) }
+            for kind in kinds {
+                derived.append(DerivedFile(kind: kind, fileName: t.derivedFileName(for: kind), status: .working,
+                                           bpm: t.bpm, key: { if case let .key(c) = kind { return c } else { return t.key } }()))
+            }
+            t.derived = derived
+            if case .key = task.work { t.activity = "Changing key" } else { t.activity = "Extracting stems" }
+        }
+        saveJob(job.id)
+        var tags: [String: String] = [:]
+        if let bpm = track.bpm { tags["TBPM"] = String(bpm) }
+        if let key = track.keyName { tags["TKEY"] = TrackAnalysis(bpm: 0, camelot: "", keyName: key).id3Key }
+        let jobID = job.id, trackID = track.id
+        do {
+            switch task.work {
+            case let .stems(stems, quality):
+                let splitter = StemSplitter(runner: runner, locator: locator)
+                _ = try await splitter.split(file: file, stems: stems, quality: quality, threads: StemSplitter.recommendedThreads(),
+                                             tags: tags) { kind, fraction in
+                    Task { @MainActor in
+                        self.updateTrack(trackID, in: jobID) { t in
+                            if let d = t.derived?.firstIndex(where: { $0.kind == .stem(kind) && $0.status == .working }) {
+                                t.derived?[d].note = fraction >= 1 ? nil : "\(Int(fraction * 100))%"
+                            }
+                            t.activity = "Extracting stems · \(kind.displayName) \(Int(fraction * 100))%"
+                        }
+                    }
+                }
+            case let .key(camelot):
+                guard let from = track.key, let semitones = CamelotKey.semitones(from: from, to: camelot) else {
+                    throw KeyShifter.Error.render("the song's key is not known")
+                }
+                let folder = file.deletingLastPathComponent()
+                let wav = folder.appendingPathComponent(".key-\(UUID().uuidString).wav")
+                defer { try? FileManager.default.removeItem(at: wav) }
+                try await Task.detached(priority: .userInitiated) { try KeyShifter.shift(input: file, by: semitones, to: wav) }.value
+                let name = (track.songName ?? track.displayName) + DerivedKind.key(camelot: camelot).suffix
+                tags["title"] = name
+                if let shifted = CamelotKey.shifted(from, by: semitones), shifted == camelot, let keyName = track.keyName {
+                    // "A minor" + 2 semitones → the same mode a tone up; TKEY wants "Bm".
+                    let minor = keyName.hasSuffix("minor")
+                    let names = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
+                    if let root = names.firstIndex(of: String(keyName.split(separator: " ").first ?? "")) {
+                        tags["TKEY"] = names[((root + semitones) % 12 + 12) % 12] + (minor ? "m" : "")
+                    }
+                }
+                let output = folder.appendingPathComponent(track.derivedFileName(for: .key(camelot: camelot)))
+                try await FFmpeg(runner: runner, locator: locator).encodeMP3(input: wav, output: output, tags: tags)
+            }
+            updateTrack(trackID, in: jobID) { t in
+                for d in t.derived?.indices ?? 0..<0 where kinds.contains(t.derived![d].kind) {
+                    t.derived![d].status = .done
+                    t.derived![d].note = nil
+                }
+                t.activity = nil
+            }
+        } catch {
+            let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            updateTrack(trackID, in: jobID) { t in
+                for d in t.derived?.indices ?? 0..<0 where kinds.contains(t.derived![d].kind) {
+                    t.derived![d].status = .failed
+                    t.derived![d].note = message
+                }
+                t.activity = nil
+            }
+        }
+        saveJob(jobID)
+        syncRekordbox()
+    }
+
+    private func saveJob(_ id: UUID) {
+        if let job = job(id: id) { try? store.save(job) }
     }
 
     static let findingCuesActivity = "Finding hot cues"
@@ -912,9 +1096,20 @@ final class AppModel {
     func syncRekordbox(force: Bool = false) {
         guard isRekordboxConnected || force else { return }
         let snapshot: [(name: String, songs: [(track: Track, file: URL)])] = jobs.map { job in
-            (job.name, job.tracks.compactMap { track in
-                guard let file = file(of: track, in: job), file.lastPathComponent != MixState.keptFileName else { return nil }
-                return (track, file)
+            (job.name, job.tracks.flatMap { track -> [(Track, URL)] in
+                guard let file = file(of: track, in: job), file.lastPathComponent != MixState.keptFileName else { return [] }
+                var songs = [(track, file)]
+                for derived in track.derived ?? [] where derived.status == .done {
+                    guard let url = self.file(of: derived, in: job) else { continue }
+                    // The copy is listed as its own song: "Title [Vocals]" with the song's cues, "Title (9A)" in its key.
+                    var copy = track
+                    copy.songName = (track.songName ?? track.displayName) + derived.kind.suffix
+                    copy.query = copy.songName!
+                    copy.outputPath = url.path
+                    if case .key = derived.kind { copy.cues = nil; copy.key = derived.key }
+                    songs.append((copy, url))
+                }
+                return songs
             })
         }
         let url = rekordboxXMLURL

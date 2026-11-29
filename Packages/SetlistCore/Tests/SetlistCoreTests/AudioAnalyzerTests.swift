@@ -107,3 +107,12 @@ final class AudioAnalyzerTests: XCTestCase {
         XCTAssertThrowsError(try AudioAnalyzer().analyze(file: file))
     }
 }
+
+/// Prints the tempo and key of the file named by `SETLIST_ANALYZE_FILE`, for checking a key change by ear and by number.
+final class AnalyzeGivenFileTests: XCTestCase {
+    func testAnalyzeGivenFile() throws {
+        guard let path = ProcessInfo.processInfo.environment["SETLIST_ANALYZE_FILE"] else { throw XCTSkip("Set SETLIST_ANALYZE_FILE.") }
+        let analysis = try AudioAnalyzer().analyze(file: URL(fileURLWithPath: path))
+        print("ANALYSIS \(path): \(analysis.bpm) BPM, \(analysis.camelot) (\(analysis.keyName))")
+    }
+}

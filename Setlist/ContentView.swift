@@ -37,6 +37,16 @@ struct ContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             model.reloadJobs()
         }
+        .sheet(isPresented: Binding(get: { model.extractRequest != nil }, set: { if !$0 { model.extractRequest = nil } })) {
+            if let request = model.extractRequest {
+                ExtractStemsSheet(job: request.job, tracks: request.tracks).environment(model)
+            }
+        }
+        .sheet(isPresented: Binding(get: { model.keyRequest != nil }, set: { if !$0 { model.keyRequest = nil } })) {
+            if let request = model.keyRequest {
+                ChangeKeySheet(job: request.job, track: request.track).environment(model)
+            }
+        }
         .sheet(item: $model.renameFilesRequest) { job in
             RenameFilesSheet(job: job)
                 .environment(model)

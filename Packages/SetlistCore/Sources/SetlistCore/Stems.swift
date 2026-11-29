@@ -173,16 +173,19 @@ public struct StemSplitter: Sendable {
 
             let out = work.appendingPathComponent("out", isDirectory: true)
             let list = stems.map(\.rawValue).joined(separator: ",")
+            let threadProgress = ThreadProgress(threads: threads)
             let result = try await runner.run(demucs, arguments: [modelDirectory.path, raw.path, out.path, String(threads), quality == .best ? "ft" : "fast", list]) { line in
-                // "PROGRESS vocals 50" from our driver; the per-thread lines from demucs.cpp carry the
-                // same prefix followed by "[THREAD n] (xx.x%)".
+                // "PROGRESS <stem> [THREAD n] ( xx.x%) …" from demucs.cpp through our driver; the plain
+                // model reports as "all", which stands for every stem asked for. Each thread works on
+                // its own part of the song, so the song's progress is the threads' average.
                 let parts = line.split(separator: " ")
-                guard parts.count >= 3, parts[0] == "PROGRESS", let kind = StemKind(rawValue: String(parts[1])) else { return }
-                if let percent = Double(parts[2]) { progress(kind, percent / 100) }
-                else if let open = line.firstIndex(of: "("), let close = line.firstIndex(of: "%"), open < close,
-                        let percent = Double(line[line.index(after: open)..<close].trimmingCharacters(in: .whitespaces)) {
-                    progress(kind, percent / 100)
-                }
+                guard parts.count >= 4, parts[0] == "PROGRESS", parts[2] == "[THREAD",
+                      let thread = Int(parts[3].dropLast()),
+                      let open = line.firstIndex(of: "("), let close = line.firstIndex(of: "%"), open < close,
+                      let percent = Double(line[line.index(after: open)..<close].trimmingCharacters(in: .whitespaces)) else { return }
+                let fraction = threadProgress.update(stem: String(parts[1]), thread: thread, fraction: percent / 100)
+                let kinds = parts[1] == "all" ? stems : [StemKind(rawValue: String(parts[1]))].compactMap { $0 }
+                for kind in kinds { progress(kind, fraction) }
             }
             guard result.exitCode == 0 else { throw ToolError.failed(.demucs, exitCode: result.exitCode, stderr: result.stderr.trimmingCharacters(in: .whitespacesAndNewlines)) }
 
@@ -210,5 +213,26 @@ public struct StemSplitter: Sendable {
     private func run(_ executable: URL, _ arguments: [String], tool: Tool) async throws {
         let result = try await runner.run(executable, arguments: arguments, onLine: nil)
         guard result.exitCode == 0 else { throw ToolError.failed(tool, exitCode: result.exitCode, stderr: result.stderr.trimmingCharacters(in: .whitespacesAndNewlines)) }
+    }
+}
+
+/// The average of what each splitter thread has done so far.
+private final class ThreadProgress: @unchecked Sendable {
+    private let lock = NSLock()
+    private var fractions: [Double]
+    private var stem = ""
+
+    init(threads: Int) { fractions = Array(repeating: 0, count: max(threads, 1)) }
+
+    /// The fine-tuned models run one stem after another, each from the start.
+    func update(stem: String, thread: Int, fraction: Double) -> Double {
+        lock.withLock {
+            if stem != self.stem {
+                self.stem = stem
+                fractions = Array(repeating: 0, count: fractions.count)
+            }
+            if fractions.indices.contains(thread) { fractions[thread] = fraction }
+            return fractions.reduce(0, +) / Double(fractions.count)
+        }
     }
 }

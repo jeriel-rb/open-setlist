@@ -130,6 +130,18 @@ public struct FFmpeg: Sendable {
         return parts[0] * 3600 + parts[1] * 60 + parts[2]
     }
 
+    /// Encodes any audio file as an MP3 (LAME V2) with ID3 tags such as `title`, `TBPM` and `TKEY`.
+    public func encodeMP3(input: URL, output: URL, tags: [String: String]) async throws {
+        let ffmpeg = try locator.url(for: .ffmpeg)
+        var args = ["-y", "-hide_banner", "-loglevel", "error", "-i", input.path, "-vn", "-c:a", "libmp3lame", "-q:a", "2", "-id3v2_version", "3"]
+        for (key, value) in tags.sorted(by: { $0.key < $1.key }) { args += ["-metadata", "\(key)=\(value)"] }
+        args.append(output.path)
+        let result = try await runner.run(ffmpeg, arguments: args, onLine: nil)
+        guard result.exitCode == 0 else {
+            throw ToolError.failed(.ffmpeg, exitCode: result.exitCode, stderr: result.stderr.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+    }
+
     /// Adds ID3 BPM and key tags, keeping audio and cover art untouched. Rewrites the file in place.
     public func writeTags(file: URL, bpm: Int, key: String) async throws {
         let ffmpeg = try locator.url(for: .ffmpeg)

@@ -12,6 +12,8 @@ struct SettingsView: View {
                 .tabItem { Label("File Names", systemImage: "character.cursor.ibeam") }
             SettingsTab { HotCueSettingsSection() }
                 .tabItem { Label("Hot Cues", systemImage: "diamond.fill") }
+            SettingsTab { StemSettingsSection() }
+                .tabItem { Label("Stems", systemImage: "waveform.path.ecg") }
             SettingsTab { RekordboxSettingsSection() }
                 .tabItem { Label("rekordbox", systemImage: "arrow.up.forward.app") }
             AdvancedSettings()

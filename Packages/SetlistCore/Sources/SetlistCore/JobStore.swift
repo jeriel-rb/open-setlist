@@ -352,7 +352,7 @@ public extension JobStore {
     }
 
     /// Where a song's stem or key copy is, when the file exists.
-    public func file(of derived: DerivedFile, in job: inout Job) -> URL? {
+    func file(of derived: DerivedFile, in job: inout Job) -> URL? {
         guard let dir = try? directory(for: &job) else { return nil }
         let url = dir.appendingPathComponent(derived.fileName)
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
