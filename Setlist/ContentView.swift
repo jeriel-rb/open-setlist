@@ -37,6 +37,14 @@ struct ContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             model.reloadJobs()
         }
+        .sheet(isPresented: $model.showRekordboxGuide) {
+            RekordboxGuideSheet()
+                .environment(model)
+        }
+        .sheet(isPresented: $model.showConnectRekordbox) {
+            ConnectRekordboxSheet()
+                .environment(model)
+        }
         .sheet(isPresented: $model.showOnboarding) {
             OnboardingView()
                 .environment(model)

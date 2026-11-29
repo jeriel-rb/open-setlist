@@ -36,6 +36,9 @@ struct SidebarView: View {
                         Button("Show in Finder") { model.revealInFinder(job) }
                         Button("Find Hot Cues") { model.findCues(for: nil, in: job) }
                             .disabled(model.isBusy(job) || job.canResumeMix)
+                        if model.isRekordboxInstalled {
+                            Button("Open in rekordbox") { model.openInRekordbox() }
+                        }
                         if !model.isRunning(job), job.retryableCount > 0 {
                             Button("Retry \(job.retryableCount) Failed") { model.retry(job) }
                         }

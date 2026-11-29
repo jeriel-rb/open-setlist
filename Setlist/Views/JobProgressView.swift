@@ -109,6 +109,16 @@ struct JobProgressView: View {
                         Label("Rename Files…", systemImage: "character.cursor.ibeam")
                     }
                     .help("Change how the files in this folder are named.")
+                    if model.isRekordboxInstalled {
+                        Button {
+                            model.openInRekordbox()
+                        } label: {
+                            Label("Open in rekordbox", systemImage: "arrow.up.forward.app")
+                        }
+                        .help(model.isRekordboxConnected
+                              ? "Open rekordbox and see how to import this folder with its hot cues."
+                              : "Connect rekordbox first, so it can see your Setlist folders.")
+                    }
                 }
             }
 

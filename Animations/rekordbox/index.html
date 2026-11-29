@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=1920, height=1080" />
+<script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
+<style>
+  :root {
+    --stage: #15122e;
+    --win: #101014;
+    --chrome: #1b1b22;
+    --rail: #16161c;
+    --row: #1c1c24;
+    --line: rgba(255, 255, 255, 0.07);
+    --ink: #ecebf5;
+    --muted: #9b9aac;
+    --select: #2f5fd8;
+    --green: rgb(40, 226, 20);
+    --blue: rgb(48, 90, 255);
+    --orange: rgb(255, 140, 0);
+    --red: rgb(230, 40, 40);
+    --purple: rgb(170, 60, 255);
+    --cyan: rgb(0, 200, 220);
+    --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 1920px; height: 1080px; overflow: hidden; background: var(--stage); }
+  #root { position: relative; width: 1920px; height: 1080px; font-family: var(--font); color: var(--ink); }
+  .clip { position: absolute; inset: 0; }
+  .glow { position: absolute; width: 1500px; height: 1000px; left: 210px; top: 40px; border-radius: 50%;
+          background: radial-gradient(closest-side, rgba(120, 90, 255, 0.2), rgba(120, 90, 255, 0)); }
+
+  .win { position: absolute; left: 160px; top: 100px; width: 1600px; height: 880px; border-radius: 20px; overflow: hidden;
+         background: var(--win); border: 1px solid rgba(255,255,255,0.1); box-shadow: 0 40px 120px rgba(0,0,0,0.55); }
+  .titlebar { position: absolute; left: 0; right: 0; top: 0; height: 52px; background: var(--chrome); border-bottom: 1px solid var(--line); }
+  .dots { position: absolute; left: 22px; top: 19px; display: flex; gap: 10px; }
+  .dots i { width: 14px; height: 14px; border-radius: 50%; background: #3a3a46; display: block; }
+  .wintitle { position: absolute; left: 0; right: 0; top: 14px; text-align: center; font-size: 20px; color: var(--muted); font-weight: 600; }
+
+  .rail { position: absolute; left: 0; top: 52px; bottom: 0; width: 84px; background: var(--rail); border-right: 1px solid var(--line); }
+  .icon { position: absolute; left: 18px; width: 48px; height: 48px; border-radius: 10px; display: flex; align-items: center; justify-content: center; }
+  .icon svg { width: 28px; height: 28px; stroke: #8a8a9c; fill: none; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+  .icon .on { position: absolute; inset: 0; border-radius: 10px; background: var(--select); opacity: 0; }
+  .icon svg { position: relative; }
+
+  .tree { position: absolute; left: 84px; top: 52px; bottom: 0; width: 470px; border-right: 1px solid var(--line); background: #13131a; }
+  .layer { position: absolute; inset: 0; padding: 22px 0; }
+  .treehead { display: flex; align-items: center; justify-content: space-between; padding: 0 22px 14px 26px; font-size: 24px; font-weight: 700; }
+  .refresh { width: 44px; height: 44px; border-radius: 10px; display: flex; align-items: center; justify-content: center; position: relative; }
+  .refresh .on { position: absolute; inset: 0; border-radius: 10px; background: rgba(255,255,255,0.12); opacity: 0; }
+  .refresh svg { width: 26px; height: 26px; stroke: var(--ink); fill: none; stroke-width: 2.4; stroke-linecap: round; position: relative; }
+  .node { height: 52px; display: flex; align-items: center; gap: 14px; padding-left: 30px; font-size: 23px; color: var(--ink); position: relative; }
+  .node.sub { padding-left: 64px; }
+  .node .sel { position: absolute; inset: 0; background: var(--select); opacity: 0; }
+  .node span, .node svg { position: relative; }
+  .node svg { width: 24px; height: 24px; stroke: var(--muted); fill: none; stroke-width: 2; }
+  .node.muted { color: var(--muted); }
+  .new { position: relative; }
+  .badge { position: relative; margin-left: 6px; font-size: 16px; font-weight: 700; color: #0f1a10; background: var(--green); border-radius: 6px; padding: 2px 8px; }
+
+  .list { position: absolute; left: 554px; right: 0; top: 52px; bottom: 0; }
+  .listhead { height: 64px; display: flex; align-items: center; padding: 0 30px; font-size: 24px; font-weight: 700; border-bottom: 1px solid var(--line); }
+  .cols, .trow { display: grid; grid-template-columns: 1.6fr 1fr 110px 250px; align-items: center; padding: 0 30px; column-gap: 20px; }
+  .cols { height: 46px; font-size: 18px; color: var(--muted); border-bottom: 1px solid var(--line); }
+  .trow { height: 66px; font-size: 22px; border-bottom: 1px solid var(--line); }
+  .trow .bpm { font-variant-numeric: tabular-nums; color: var(--muted); }
+  .trow .artist { color: var(--muted); }
+  .marks { display: flex; gap: 6px; }
+  .marks i { display: block; width: 22px; height: 22px; border-radius: 5px; }
+  .empty { position: absolute; left: 0; right: 0; top: 330px; text-align: center; font-size: 24px; color: #6f6e82; }
+
+  .menu { position: absolute; width: 330px; border-radius: 12px; background: #24242e; border: 1px solid rgba(255,255,255,0.12);
+          box-shadow: 0 18px 50px rgba(0,0,0,0.6); padding: 8px; transform-origin: 0 0; }
+  .item { height: 48px; display: flex; align-items: center; padding: 0 16px; font-size: 22px; border-radius: 8px; position: relative; }
+  .item .hl { position: absolute; inset: 0; border-radius: 8px; background: var(--select); opacity: 0; }
+  .item span { position: relative; }
+
+  .cursor { position: absolute; left: 0; top: 0; width: 34px; height: 48px; }
+  .ripple { position: absolute; width: 70px; height: 70px; border-radius: 50%; border: 3px solid rgba(255,255,255,0.85); opacity: 0; }
+</style>
+</head>
+<body>
+<div id="root" data-composition-id="rekordbox" data-start="0" data-duration="12" data-width="1920" data-height="1080">
+  <div id="scene" class="clip" data-start="0" data-duration="12">
+    <div class="glow"></div>
+    <div class="win">
+      <div class="titlebar"><div class="dots"><i></i><i></i><i></i></div><div class="wintitle">rekordbox</div></div>
+
+      <div class="rail">
+        <div class="icon" style="top:24px"><div class="on"></div>
+          <svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 9h8M8 13h8M8 17h5"/></svg></div>
+        <div class="icon" style="top:88px"><div class="on"></div>
+          <svg viewBox="0 0 24 24"><path d="M5 7h14M5 12h14M5 17h9"/></svg></div>
+        <div class="icon" style="top:152px"><div class="on"></div>
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.5"/></svg></div>
+        <div class="icon" id="xmlIcon" style="top:216px"><div class="on" id="xmlOn"></div>
+          <svg viewBox="0 0 24 24"><path d="M9 7l-5 5 5 5M15 7l5 5-5 5"/></svg></div>
+        <div class="icon" style="top:280px"><div class="on"></div>
+          <svg viewBox="0 0 24 24"><rect x="5" y="4" width="14" height="16" rx="2"/><path d="M9 8h6"/></svg></div>
+        <div class="icon" style="top:344px"><div class="on"></div>
+          <svg viewBox="0 0 24 24"><path d="M12 5v7l4 2"/><circle cx="12" cy="12" r="8"/></svg></div>
+      </div>
+
+      <div class="tree">
+        <div class="layer" id="collectionTree">
+          <div class="treehead"><span>Collection</span></div>
+          <div class="node"><span>All Tracks</span></div>
+          <div class="node muted"><span>Date Added</span></div>
+          <div class="node muted"><span>Genre</span></div>
+          <div class="node muted"><span>Artist</span></div>
+        </div>
+        <div class="layer" id="xmlTree" style="opacity:0">
+          <div class="treehead"><span>rekordbox xml</span>
+            <div class="refresh" id="refresh"><div class="on" id="refreshOn"></div>
+              <svg id="refreshIcon" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.6-5.9"/><path d="M20 4v5h-5"/></svg></div>
+          </div>
+          <div class="node"><svg viewBox="0 0 24 24"><path d="M4 7h7l2 2h7v9H4z"/></svg><span>Playlists</span></div>
+          <div class="node sub"><span>2010's HipHop Era Hits</span></div>
+          <div class="node sub"><span>Club</span></div>
+          <div class="node sub"><span>Miami Bass · Jersey Club</span></div>
+          <div class="node sub new" id="newRow" style="opacity:0"><div class="sel" id="newSel"></div><span>Dance Party</span><span class="badge" id="badge">New</span></div>
+        </div>
+      </div>
+
+      <div class="list">
+        <div class="listhead" id="listHead"><span id="headCollection">All Tracks</span><span id="headPlaylist" style="position:absolute; opacity:0">Dance Party <span style="color:var(--muted); font-weight:500">(5 Tracks)</span></span></div>
+        <div class="cols"><span>Track</span><span>Artist</span><span>BPM</span><span>Hot cues</span></div>
+        <div class="empty" id="empty">Pick a playlist to import</div>
+        <div id="rows"></div>
+      </div>
+
+      <div class="menu" id="menu" style="left:380px; top:540px; opacity:0">
+        <div class="item" id="itemImport"><div class="hl" id="itemImportHl"></div><span>Import Playlist</span></div>
+        <div class="item"><div class="hl"></div><span>Import To Collection</span></div>
+      </div>
+    </div>
+
+    <div class="ripple" id="ripple"></div>
+    <svg class="cursor" id="cursor" viewBox="0 0 34 48">
+      <path d="M3 2 L3 38 L12 29 L18 44 L24 41 L18 27 L30 27 Z" fill="#ffffff" stroke="#111" stroke-width="2.4" stroke-linejoin="round"/>
+    </svg>
+  </div>
+</div>
+<script>
+  const TRACKS = [
+    ["Losing It", "FISHER", "125.00", 7],
+    ["Ecstasy (Extended Mix)", "POLTERGST", "128.00", 8],
+    ["Lethal Industry", "Tiësto", "138.00", 8],
+    ["Till It Hurts", "Yellow Claw", "100.00", 6],
+    ["The Sound of Summer", "DJKE", "126.00", 7],
+  ];
+  const COLORS = ["--green", "--blue", "--orange", "--red", "--purple", "--orange", "--red", "--cyan"];
+  const rows = document.getElementById("rows");
+  TRACKS.forEach(([title, artist, bpm, n], i) => {
+    const el = document.createElement("div");
+    el.className = "trow";
+    el.id = "row" + i;
+    el.style.opacity = 0;
+    const marks = COLORS.slice(0, n).map((c, k) => `<i class="m${i}" style="background:var(${c})"></i>`).join("");
+    el.innerHTML = `<span>${title}</span><span class="artist">${artist}</span><span class="bpm">${bpm}</span><span class="marks">${marks}</span>`;
+    rows.appendChild(el);
+  });
+
+  // Screen positions (page coordinates) of the things the cursor visits.
+  const WIN = { x: 160, y: 100 };
+  const P = {
+    rest: { x: 1250, y: 620 },
+    xml: { x: WIN.x + 42, y: WIN.y + 52 + 240 },
+    refresh: { x: WIN.x + 84 + 470 - 44, y: WIN.y + 52 + 44 },
+    newRow: { x: WIN.x + 84 + 200, y: WIN.y + 52 + 22 + 58 + 52 * 4 + 26 },
+    importItem: { x: WIN.x + 380 + 120, y: WIN.y + 540 + 8 + 24 },
+  };
+  const tl = gsap.timeline({ paused: true });
+  const move = (to, at, dur = 0.8) => tl.to("#cursor", { x: to.x, y: to.y, duration: dur, ease: "power3.inOut" }, at);
+  const click = (p, at) => {
+    tl.fromTo("#ripple", { x: p.x - 35, y: p.y - 35, scale: 0.3, opacity: 0.9 },
+              { scale: 1.2, opacity: 0, duration: 0.45, ease: "power2.out", immediateRender: false }, at);
+    tl.fromTo("#cursor", { scale: 1 }, { scale: 0.86, duration: 0.08, yoyo: true, repeat: 1, ease: "power1.inOut", immediateRender: false }, at);
+  };
+
+  tl.set("#cursor", { x: P.rest.x, y: P.rest.y }, 0);
+  // 1. Open rekordbox xml.
+  move(P.xml, 0.5, 1.0);
+  click(P.xml, 1.6);
+  tl.to("#xmlOn", { opacity: 1, duration: 0.15 }, 1.65);
+  tl.to("#collectionTree", { opacity: 0, duration: 0.25 }, 1.7);
+  tl.to("#xmlTree", { opacity: 1, duration: 0.3 }, 1.8);
+  // 2. Refresh: the new download shows up.
+  move(P.refresh, 2.3, 0.9);
+  click(P.refresh, 3.3);
+  tl.to("#refreshOn", { opacity: 1, duration: 0.12, yoyo: true, repeat: 1 }, 3.3);
+  tl.fromTo("#refreshIcon", { rotation: 0 }, { rotation: 360, duration: 0.7, ease: "power2.inOut", transformOrigin: "50% 50%" }, 3.35);
+  tl.fromTo("#newRow", { opacity: 0, x: -24 }, { opacity: 1, x: 0, duration: 0.45, ease: "power3.out" }, 3.9);
+  tl.fromTo("#badge", { scale: 0.5 }, { scale: 1, duration: 0.4, ease: "back.out(3)" }, 4.0);
+  // 3. Right-click the folder → Import Playlist.
+  move(P.newRow, 4.5, 0.8);
+  click(P.newRow, 5.4);
+  tl.to("#newSel", { opacity: 0.85, duration: 0.15 }, 5.45);
+  tl.fromTo("#menu", { opacity: 0, scale: 0.92 }, { opacity: 1, scale: 1, duration: 0.2, ease: "power2.out" }, 5.5);
+  move(P.importItem, 5.9, 0.6);
+  tl.to("#itemImportHl", { opacity: 1, duration: 0.12 }, 6.45);
+  click(P.importItem, 6.9);
+  tl.to("#menu", { opacity: 0, duration: 0.18 }, 7.05);
+  // The playlist arrives with its hot cues.
+  tl.to("#empty", { opacity: 0, duration: 0.2 }, 7.1);
+  tl.to("#headCollection", { opacity: 0, duration: 0.15 }, 7.1);
+  tl.fromTo("#headPlaylist", { opacity: 0, x: -10 }, { opacity: 1, x: 0, duration: 0.3, ease: "power2.out" }, 7.2);
+  TRACKS.forEach((t, i) => {
+    tl.fromTo("#row" + i, { opacity: 0, y: 14 }, { opacity: 1, y: 0, duration: 0.35, ease: "power3.out" }, 7.25 + i * 0.12);
+    tl.fromTo(".m" + i, { opacity: 0, scale: 0.4 }, { opacity: 1, scale: 1, duration: 0.3, stagger: 0.05, ease: "back.out(3)" }, 7.6 + i * 0.12);
+  });
+  move(P.rest, 7.6, 1.0);
+  // Back to the first frame for a seamless loop.
+  tl.to(["#xmlOn", "#xmlTree", "#newSel", "#itemImportHl", ".trow", "#newRow", "#headPlaylist"], { opacity: 0, duration: 0.5, ease: "power2.in" }, 11.2);
+  tl.to(["#collectionTree", "#empty", "#headCollection"], { opacity: 1, duration: 0.5, ease: "power2.out" }, 11.3);
+  window.__timelines = window.__timelines || {};
+  window.__timelines["rekordbox"] = tl;
+  tl.seek(0);
+</script>
+</body>
+</html>

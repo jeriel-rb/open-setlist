@@ -33,9 +33,12 @@ struct RekordboxSettingsSection: View {
                     }
                 }
             }
-            Text("Every Setlist folder shows up as a playlist, with its hot cues, under rekordbox xml (the <> icon) in rekordbox's sidebar. Press refresh there to see new downloads, then right-click a folder → Import Playlist, or drag songs onto your own playlists.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
+            LabeledContent {
+                Button("Show Me How") { model.showRekordboxGuide = true }
+            } label: {
+                Text("Importing")
+                Text("Connected, every Setlist folder shows up as a playlist with its hot cues under rekordbox xml (the <> icon) in rekordbox's sidebar.")
+            }
         }
         .sheet(isPresented: $connecting) { ConnectRekordboxSheet() }
         .onAppear { model.refreshRekordboxStatus() }

@@ -846,6 +846,26 @@ final class AppModel {
         NSWorkspace.shared.urlForApplication(withBundleIdentifier: RekordboxSettings.bundleIdentifier) != nil
     }
 
+    /// The import guide sheet ("Show me how"), shown over the main window.
+    var showRekordboxGuide = false
+    /// The connect sheet, when something asks for rekordbox before it is connected.
+    var showConnectRekordbox = false
+
+    /// Opens rekordbox and the guide to importing there; asks to connect first when not connected.
+    func openInRekordbox() {
+        guard isRekordboxConnected else {
+            showConnectRekordbox = true
+            return
+        }
+        openRekordbox()
+        showRekordboxGuide = true
+    }
+
+    func openRekordbox() {
+        guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: RekordboxSettings.bundleIdentifier) else { return }
+        NSWorkspace.shared.openApplication(at: app, configuration: NSWorkspace.OpenConfiguration())
+    }
+
     var isRekordboxRunning: Bool {
         !NSRunningApplication.runningApplications(withBundleIdentifier: RekordboxSettings.bundleIdentifier).isEmpty
     }

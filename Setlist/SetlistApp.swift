@@ -39,6 +39,7 @@ struct HelpCommands: Commands {
         CommandGroup(replacing: .help) {
             Button("Setlist Help") { openWindow(id: Self.windowID) }
                 .keyboardShortcut("?", modifiers: .command)
+            Button("How to Import into rekordbox") { model.showRekordboxGuide = true }
             Button("Show Welcome Again") { model.showWelcomeAgain() }
         }
     }

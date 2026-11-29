@@ -23,7 +23,8 @@ final class WindowSnapshotter {
                 if width > 0, height > 0, window.frame.size != CGSize(width: width, height: height) {
                     window.setFrame(CGRect(origin: window.frame.origin, size: CGSize(width: width, height: height)), display: true)
                 }
-                self.capture(window, into: dir)
+                // A sheet (the welcome, say) is its own window on top of the main one.
+                self.capture(window.attachedSheet ?? window, into: dir)
             }
         }
     }

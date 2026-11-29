@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=1920, height=1080" />
+<script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
+<style>
+  :root {
+    --stage: #15122e;
+    --panel: #1d1940;
+    --panel-edge: rgba(255, 255, 255, 0.07);
+    --ink: #f2f0ff;
+    --muted: #8f8bb8;
+    --slot: #262150;
+    --green: rgb(40, 226, 20);
+    --blue: rgb(48, 90, 255);
+    --orange: rgb(255, 140, 0);
+    --red: rgb(230, 40, 40);
+    --purple: rgb(170, 60, 255);
+    --cyan: rgb(0, 200, 220);
+    --font: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Helvetica Neue", sans-serif;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 1920px; height: 1080px; overflow: hidden; background: var(--stage); }
+  #root { position: relative; width: 1920px; height: 1080px; font-family: var(--font); color: var(--ink); }
+  .clip { position: absolute; inset: 0; }
+  .glow { position: absolute; width: 1400px; height: 900px; left: 260px; top: 60px; border-radius: 50%;
+          background: radial-gradient(closest-side, rgba(120, 90, 255, 0.22), rgba(120, 90, 255, 0)); }
+
+  /* Deck readout */
+  .deck { position: absolute; left: 160px; top: 120px; width: 1600px; display: flex; align-items: flex-end; justify-content: space-between; }
+  .title { font-size: 46px; font-weight: 700; letter-spacing: -0.02em; }
+  .artist { font-size: 30px; color: #aeaad6; margin-top: 6px; font-weight: 500; }
+  .readout { display: flex; gap: 16px; }
+  .box { border: 1px solid var(--panel-edge); background: var(--panel); border-radius: 14px; padding: 12px 22px; text-align: center; }
+  .box b { display: block; font-size: 40px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .box span { font-size: 20px; color: #aeaad6; }
+
+  /* Waveform */
+  .wave { position: absolute; left: 160px; top: 290px; width: 1600px; height: 300px; border-radius: 18px;
+          background: var(--panel); border: 1px solid var(--panel-edge); overflow: hidden; }
+  .bars { position: absolute; left: 20px; right: 20px; top: 0; bottom: 0; }
+  .bar { position: absolute; bottom: 150px; width: 3px; border-radius: 2px; background: #b9b3ff; transform-origin: 50% 100%; }
+  .bar.lo { background: #6a63b8; }
+  .bar.mirror { bottom: auto; top: 150px; transform-origin: 50% 0%; opacity: 0.35; }
+  .played { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: rgba(255, 255, 255, 0.05); }
+  .head { position: absolute; top: 0; bottom: 0; left: 20px; width: 3px; background: #ffffff; box-shadow: 0 0 18px rgba(255,255,255,0.8); }
+
+  .cue { position: absolute; top: 0; bottom: 0; width: 3px; }
+  .cue .line { position: absolute; top: 0; bottom: 0; left: 0; width: 3px; }
+  .cue .flag { position: absolute; top: 12px; left: 0; height: 38px; min-width: 38px; padding: 0 10px; border-radius: 0 9px 9px 0;
+               font-size: 22px; font-weight: 800; color: #fff; display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+
+  /* Pads */
+  .pads { position: absolute; left: 160px; top: 640px; width: 1600px; display: grid; grid-template-columns: 1fr 1fr; gap: 16px 24px; }
+  .pad { position: relative; height: 70px; border-radius: 14px; background: var(--slot); border: 1px solid var(--panel-edge);
+         display: flex; align-items: center; gap: 20px; padding: 0 18px; overflow: hidden; }
+  .pad .letter { width: 44px; height: 44px; border-radius: 10px; display: flex; align-items: center; justify-content: center;
+                 font-size: 26px; font-weight: 800; color: #e6e3ff; background: rgba(255,255,255,0.08); position: relative; overflow: hidden; }
+  .pad .letter .fill { position: absolute; inset: 0; opacity: 0; }
+  .pad .letter i { position: relative; font-style: normal; text-shadow: 0 1px 2px rgba(0,0,0,0.45); }
+  .pad .name { font-size: 28px; font-weight: 600; position: relative; z-index: 1; }
+  .pad .lit { position: absolute; inset: 0; opacity: 0; }
+
+</style>
+</head>
+<body>
+<div id="root" data-composition-id="hotcues" data-start="0" data-duration="10" data-width="1920" data-height="1080">
+  <div class="clip" data-start="0" data-duration="10">
+    <div class="glow"></div>
+    <div class="deck">
+      <div><div class="title">Ecstasy (Extended Mix)</div><div class="artist">POLTERGST</div></div>
+      <div class="readout">
+        <div class="box"><b>128.00</b><span>BPM</span></div>
+        <div class="box"><b>12B</b><span>Key</span></div>
+      </div>
+    </div>
+    <div class="wave">
+      <div class="played" id="played"></div>
+      <div class="bars" id="bars"></div>
+      <div class="head" id="head"></div>
+    </div>
+    <div class="pads" id="pads"></div>
+  </div>
+</div>
+<script>
+  const DATA = {"bass": [-13.1, -13.1, -13.1, -13.1, -13.1, -13.1, -13.2, -19.4, -7.0, -6.2, -6.6, -6.1, -6.6, -6.2, -6.7, -26.3, -16.2, -29.5, -44.8, -14.1, -15.6, -14.1, -15.3, -14.1, -15.8, -14.2, -15.3, -16.4, -15.4, -15.6, -15.7, -16.6, -17.7, -21.8, -27.9, -63.2, -47.6, -6.9, -12.8, -8.1, -7.5, -7.8, -7.4, -7.3, -6.8, -7.1, -10.3, -8.7, -8.0, -8.3, -7.8, -7.6, -6.9, -7.5, -11.8, -7.2, -6.5, -6.9, -6.3, -6.9, -6.3, -6.9, -26.0, -27.0, -26.6, -26.4, -26.3, -26.8, -27.4, -27.3, -26.9, -14.4, -13.8, -14.2, -16.1, -14.2, -13.7, -14.2, -16.9, -15.0, -13.1, -14.5, -12.9, -14.4, -13.2, -14.3, -13.3, -16.7, -15.5, -15.7, -15.9, -16.7, -17.6, -20.8, -29.3, -64.0, -46.2, -6.8, -12.7, -8.1, -7.5, -7.9, -7.4, -7.4, -6.9, -7.2, -10.3, -8.6, -7.8, -8.4, -7.9, -7.6, -7.2, -7.6, -11.9, -7.0, -6.3, -6.9, -6.3, -7.0, -6.4, -6.8, -27.7, -13.6, -13.1, -13.1, -13.1, -13.1, -13.1, -13.2, -19.3], "full": [-9.2, -9.2, -9.3, -9.3, -9.3, -9.3, -9.2, -10.6, -4.9, -4.3, -4.6, -4.2, -4.5, -4.3, -4.8, -13.1, -15.3, -19.7, -14.8, -9.6, -9.6, -9.6, -9.8, -9.6, -9.7, -9.6, -9.8, -9.7, -9.5, -9.4, -9.4, -9.7, -10.0, -11.1, -12.7, -19.0, -17.0, -4.6, -7.8, -5.4, -5.0, -5.2, -4.9, -5.0, -4.6, -4.8, -6.6, -5.8, -5.4, -5.5, -5.2, -5.2, -4.7, -5.0, -7.4, -5.0, -4.5, -4.8, -4.3, -4.9, -4.4, -4.9, -11.7, -14.0, -14.1, -14.0, -14.0, -10.7, -9.9, -10.1, -11.2, -8.6, -8.3, -8.0, -9.4, -8.2, -8.3, -8.4, -9.7, -9.1, -8.7, -9.0, -9.2, -9.0, -8.9, -9.2, -9.6, -9.9, -9.6, -9.5, -9.5, -9.7, -10.0, -11.1, -12.8, -19.1, -17.1, -4.6, -7.7, -5.5, -5.0, -5.3, -4.9, -4.9, -4.7, -4.9, -6.5, -5.7, -5.2, -5.5, -5.2, -5.2, -4.9, -5.2, -7.5, -4.9, -4.3, -4.7, -4.4, -4.8, -4.4, -4.8, -12.2, -9.5, -9.3, -9.3, -9.3, -9.4, -9.3, -9.2, -12.1]};
+  const CUES = [
+    { slot: 0, bar: 0,   name: "Start",        color: "var(--green)" },
+    { slot: 1, bar: 8,   name: "Verse/groove", color: "var(--blue)" },
+    { slot: 2, bar: 29,  name: "Build-up",     color: "var(--orange)" },
+    { slot: 3, bar: 37,  name: "Drop",         color: "var(--red)" },
+    { slot: 4, bar: 62,  name: "Breakdown",    color: "var(--purple)" },
+    { slot: 5, bar: 89,  name: "Build-up 2",   color: "var(--orange)" },
+    { slot: 6, bar: 97,  name: "Drop 2",       color: "var(--red)" },
+    { slot: 7, bar: 123, name: "Outro",        color: "var(--cyan)" },
+  ];
+  const LETTERS = "ABCDEFGH";
+  const W = 1560, BARS = DATA.bass.length, PER = 4, N = BARS * PER;
+  const PLAY_START = 0.6, PLAY_END = 7.4;
+  const xOf = (bar) => (bar / BARS) * W;
+
+  // Waveform: four columns per bar, height from the bar's bass and full-band level.
+  const bars = document.getElementById("bars");
+  for (let i = 0; i < N; i++) {
+    const b = Math.floor(i / PER);
+    const bass = DATA.bass[b], full = DATA.full[b];
+    const energy = Math.max(0, Math.min(1, (bass + 45) / 40)) * 0.7 + Math.max(0, Math.min(1, (full + 30) / 26)) * 0.3;
+    const wobble = 0.82 + 0.18 * Math.abs(Math.sin(i * 1.7) * Math.cos(i * 0.37));
+    const h = Math.max(6, energy * 128 * wobble);
+    for (const mirror of [false, true]) {
+      const el = document.createElement("div");
+      el.className = "bar" + (energy < 0.45 ? " lo" : "") + (mirror ? " mirror" : "");
+      el.style.left = (i * W / N) + "px";
+      el.style.height = (mirror ? h * 0.55 : h) + "px";
+      bars.appendChild(el);
+    }
+  }
+
+  // Cue markers on the waveform.
+  for (const c of CUES) {
+    const el = document.createElement("div");
+    el.className = "cue";
+    el.id = "cue" + c.slot;
+    el.style.left = xOf(c.bar) + "px";
+    el.innerHTML = `<div class="line" style="background:${c.color}"></div><div class="flag" style="background:${c.color}">${LETTERS[c.slot]}</div>`;
+    bars.appendChild(el);
+  }
+
+  // Pads A–D in the left column, E–H in the right, as on a deck.
+  const pads = document.getElementById("pads");
+  const order = [0, 4, 1, 5, 2, 6, 3, 7];
+  for (const slot of order) {
+    const c = CUES[slot];
+    const el = document.createElement("div");
+    el.className = "pad";
+    el.id = "pad" + slot;
+    el.innerHTML = `<div class="lit" style="background:linear-gradient(90deg, ${c.color} 0%, rgba(0,0,0,0) 85%); "></div>
+      <div class="letter"><div class="fill" style="background:${c.color}"></div><i>${LETTERS[slot]}</i></div>
+      <div class="name" style="opacity:0">${c.name}</div>`;
+    pads.appendChild(el);
+  }
+
+  const tl = gsap.timeline({ paused: true });
+  // Playhead sweeps the song once.
+  tl.fromTo("#head", { x: 0 }, { x: W, duration: PLAY_END - PLAY_START, ease: "none" }, PLAY_START);
+  tl.fromTo("#played", { width: 20 }, { width: W + 20, duration: PLAY_END - PLAY_START, ease: "none" }, PLAY_START);
+  tl.set(".cue", { opacity: 0 }, 0);
+  for (const c of CUES) {
+    const at = PLAY_START + (c.bar / BARS) * (PLAY_END - PLAY_START);
+    tl.fromTo("#cue" + c.slot, { opacity: 0, y: -30 }, { opacity: 1, y: 0, duration: 0.35, ease: "back.out(2.4)" }, at);
+    tl.fromTo(`#pad${c.slot} .lit`, { opacity: 0 }, { opacity: 0.38, duration: 0.25, ease: "power2.out" }, at + 0.05);
+    tl.fromTo(`#pad${c.slot} .fill`, { opacity: 0, scale: 0.4 }, { opacity: 1, scale: 1, duration: 0.4, ease: "back.out(3)" }, at + 0.05);
+    tl.fromTo(`#pad${c.slot} .name`, { opacity: 0, x: -12 }, { opacity: 1, x: 0, duration: 0.3, ease: "power2.out" }, at + 0.12);
+    tl.fromTo(`#pad${c.slot}`, { scale: 1 }, { scale: 1.035, duration: 0.12, yoyo: true, repeat: 1, ease: "power1.inOut" }, at + 0.05);
+  }
+  // Hold, then clear back to the first frame so the clip loops without a jump.
+  tl.to([".cue", ".pad .lit", ".pad .fill", ".pad .name"], { opacity: 0, duration: 0.6, ease: "power2.in" }, 9.0);
+  tl.to("#head", { x: 0, duration: 0.6, ease: "power2.inOut" }, 9.0);
+  tl.to("#played", { width: 20, duration: 0.6, ease: "power2.inOut" }, 9.0);
+  window.__timelines = window.__timelines || {};
+  window.__timelines["hotcues"] = tl;
+  tl.seek(0);
+</script>
+</body>
+</html>

@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=1920, height=1080" />
+<script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
+<style>
+  :root {
+    --stage: #15122e;
+    --card: #1d1940;
+    --edge: rgba(255, 255, 255, 0.08);
+    --ink: #f2f0ff;
+    --muted: #aeaad6;
+    --faint: #6f6a9e;
+    --track: #2a2558;
+    --green: rgb(40, 226, 20);
+    --blue: rgb(48, 90, 255);
+    --orange: rgb(255, 140, 0);
+    --red: rgb(230, 40, 40);
+    --purple: rgb(170, 60, 255);
+    --cyan: rgb(0, 200, 220);
+    --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+    --mono: "SF Mono", ui-monospace, Menlo, monospace;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 1920px; height: 1080px; overflow: hidden; background: var(--stage); }
+  #root { position: relative; width: 1920px; height: 1080px; font-family: var(--font); color: var(--ink); }
+  .clip { position: absolute; inset: 0; }
+  .glow { position: absolute; width: 1600px; height: 1000px; left: 160px; top: 40px; border-radius: 50%;
+          background: radial-gradient(closest-side, rgba(120, 90, 255, 0.24), rgba(120, 90, 255, 0)); }
+
+  .card { position: absolute; top: 190px; height: 700px; border-radius: 26px; background: var(--card); border: 1px solid var(--edge);
+          box-shadow: 0 30px 90px rgba(0,0,0,0.45); overflow: hidden; }
+  .paste { left: 140px; width: 640px; }
+  .folder { left: 880px; width: 900px; }
+  .cardhead { height: 84px; display: flex; align-items: center; gap: 16px; padding: 0 34px; border-bottom: 1px solid var(--edge);
+              font-size: 28px; font-weight: 700; }
+  .cardhead svg { width: 34px; height: 34px; stroke: var(--muted); fill: none; stroke-width: 2; stroke-linejoin: round; }
+  .cardhead .sub { color: var(--faint); font-weight: 500; margin-left: auto; font-size: 24px; }
+
+  .lines { padding: 34px 34px; font-family: var(--mono); font-size: 27px; line-height: 64px; color: var(--ink); }
+  .line { white-space: nowrap; opacity: 0; }
+  .caret { display: inline-block; width: 3px; height: 32px; background: var(--ink); vertical-align: -6px; margin-left: 4px; }
+
+  .rows { padding: 18px 26px; }
+  .row { position: relative; height: 100px; border-radius: 16px; display: flex; align-items: center; gap: 22px; padding: 0 22px; opacity: 0; }
+  .row + .row { margin-top: 6px; }
+  .num { width: 46px; font-size: 24px; color: var(--faint); font-variant-numeric: tabular-nums; font-weight: 600; }
+  .info { flex: 1; min-width: 0; }
+  .name { font-size: 26px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .meta { margin-top: 10px; height: 8px; border-radius: 4px; background: var(--track); position: relative; overflow: hidden; width: 420px; }
+  .meta .fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: #8b83ff; border-radius: 4px; }
+  .chips { display: flex; gap: 10px; align-items: center; }
+  .chip { height: 40px; min-width: 76px; padding: 0 12px; border-radius: 20px; display: flex; align-items: center; justify-content: center;
+          font-size: 22px; font-weight: 700; background: rgba(255,255,255,0.08); color: var(--ink); font-variant-numeric: tabular-nums; opacity: 0; }
+  .cues { display: flex; gap: 5px; margin-left: 6px; }
+  .cues i { display: block; width: 12px; height: 26px; border-radius: 3px; opacity: 0; }
+  .done { position: absolute; left: 22px; width: 46px; height: 46px; border-radius: 50%; background: var(--green); opacity: 0;
+          display: flex; align-items: center; justify-content: center; }
+  .done svg { width: 26px; height: 26px; stroke: #0b1e0b; fill: none; stroke-width: 3.4; stroke-linecap: round; stroke-linejoin: round; }
+
+  .flow { position: absolute; left: 790px; top: 520px; width: 80px; height: 40px; opacity: 0.25; }
+  .flow svg { width: 80px; height: 40px; stroke: var(--muted); fill: none; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+  .ghost { position: absolute; font-family: var(--mono); font-size: 27px; color: var(--ink); white-space: nowrap; opacity: 0; }
+</style>
+</head>
+<body>
+<div id="root" data-composition-id="welcome" data-start="0" data-duration="9" data-width="1920" data-height="1080">
+  <div id="scene" class="clip" data-start="0" data-duration="9">
+    <div class="glow"></div>
+    <div class="card paste">
+      <div class="cardhead">
+        <svg viewBox="0 0 24 24"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4h6v3H9z"/></svg>
+        <span>Your tracklist</span>
+      </div>
+      <div class="lines" id="lines"></div>
+    </div>
+    <div class="flow" id="flow"><svg viewBox="0 0 80 40"><path d="M6 20h62M54 8l14 12-14 12"/></svg></div>
+    <div class="card folder">
+      <div class="cardhead">
+        <svg viewBox="0 0 24 24"><path d="M3 7h7l2 2h9v10H3z"/></svg>
+        <span>Friday set</span><span class="sub" id="count">5 songs</span>
+      </div>
+      <div class="rows" id="rows"></div>
+    </div>
+    <div id="ghosts"></div>
+  </div>
+</div>
+<script>
+  const SONGS = [
+    ["FISHER", "Losing It", "125", "6A", 7],
+    ["POLTERGST", "Ecstasy (Extended Mix)", "128", "12B", 8],
+    ["Tiësto", "Lethal Industry", "138", "8A", 8],
+    ["Yellow Claw", "Till It Hurts", "100", "4A", 6],
+    ["DJKE", "The Sound of Summer", "126", "9A", 7],
+  ];
+  const COLORS = ["--green", "--blue", "--orange", "--red", "--purple", "--orange", "--red", "--cyan"];
+  const lines = document.getElementById("lines");
+  const rows = document.getElementById("rows");
+  const ghosts = document.getElementById("ghosts");
+  SONGS.forEach(([artist, title, bpm, key, n], i) => {
+    const line = document.createElement("div");
+    line.className = "line";
+    line.id = "line" + i;
+    line.innerHTML = `${artist} - ${title}` + (i === SONGS.length - 1 ? '<span class="caret" id="caret"></span>' : "");
+    lines.appendChild(line);
+
+    const row = document.createElement("div");
+    row.className = "row";
+    row.id = "row" + i;
+    const cues = COLORS.slice(0, n).map(c => `<i class="c${i}" style="background:var(${c})"></i>`).join("");
+    row.innerHTML = `<div class="num">${String(i + 1).padStart(2, "0")}</div>
+      <div class="done" id="done${i}"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div>
+      <div class="info"><div class="name">${artist} - ${title}.mp3</div><div class="meta" id="meta${i}"><div class="fill" id="fill${i}"></div></div></div>
+      <div class="chips"><div class="chip" id="bpm${i}">${bpm}</div><div class="chip" id="key${i}">${key}</div><div class="cues">${cues}</div></div>`;
+    rows.appendChild(row);
+
+    const ghost = document.createElement("div");
+    ghost.className = "ghost";
+    ghost.id = "ghost" + i;
+    ghost.textContent = `${artist} - ${title}`;
+    ghost.style.left = "174px";
+    ghost.style.top = (190 + 84 + 34 + i * 64 + 14) + "px";
+    ghosts.appendChild(ghost);
+  });
+
+  const tl = gsap.timeline({ paused: true });
+  // The list is pasted in.
+  SONGS.forEach((s, i) => tl.fromTo("#line" + i, { opacity: 0, x: -10 }, { opacity: 1, x: 0, duration: 0.25, ease: "power2.out" }, 0.3 + i * 0.07));
+  tl.fromTo("#caret", { opacity: 1 }, { opacity: 0, duration: 0.3, repeat: 3, yoyo: true, ease: "steps(1)" }, 0.7);
+  // Each line travels into the folder and becomes a file.
+  tl.to("#flow", { opacity: 1, duration: 0.3 }, 1.5);
+  SONGS.forEach((s, i) => {
+    const at = 1.6 + i * 0.16;
+    const rowY = 190 + 84 + 18 + i * 106 + 26;
+    tl.fromTo("#ghost" + i, { opacity: 0.9, x: 0, y: 0 },
+              { opacity: 0, x: 900 - 174 + 92 + 22, y: rowY - (190 + 84 + 34 + i * 64 + 14), duration: 0.55, ease: "power3.inOut", immediateRender: false }, at);
+    tl.fromTo("#row" + i, { opacity: 0, x: -20 }, { opacity: 1, x: 0, duration: 0.35, ease: "power3.out" }, at + 0.4);
+    // Download, then analysis: BPM, key, hot cues.
+    tl.fromTo("#fill" + i, { width: 0 }, { width: 420, duration: 1.1, ease: "power1.inOut" }, at + 0.6);
+    tl.to("#line" + i, { opacity: 0.35, duration: 0.12 }, at);
+    const ready = at + 1.75;
+    tl.to("#meta" + i, { opacity: 0, duration: 0.25 }, ready);
+    tl.fromTo("#bpm" + i, { opacity: 0, scale: 0.7 }, { opacity: 1, scale: 1, duration: 0.3, ease: "back.out(3)" }, ready);
+    tl.fromTo("#key" + i, { opacity: 0, scale: 0.7 }, { opacity: 1, scale: 1, duration: 0.3, ease: "back.out(3)" }, ready + 0.08);
+    tl.fromTo(".c" + i, { opacity: 0, scaleY: 0.3 }, { opacity: 1, scaleY: 1, duration: 0.25, stagger: 0.04, ease: "back.out(2.5)", transformOrigin: "50% 100%" }, ready + 0.16);
+    tl.fromTo("#done" + i, { opacity: 0, scale: 0.4 }, { opacity: 1, scale: 1, duration: 0.35, ease: "back.out(3)" }, ready + 0.2);
+  });
+  // Back to the first frame.
+  tl.to([".row", ".line"], { opacity: 0, duration: 0.5, ease: "power2.in" }, 8.3);
+  tl.to("#flow", { opacity: 0.25, duration: 0.5 }, 8.3);
+  window.__timelines = window.__timelines || {};
+  window.__timelines["welcome"] = tl;
+  tl.seek(0);
+</script>
+</body>
+</html>
