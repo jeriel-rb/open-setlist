@@ -4,6 +4,11 @@ import Foundation
 import Observation
 import SetlistCore
 
+/// The pages of the first-run welcome.
+enum OnboardingStep: CaseIterable {
+    case welcome, folder, hotCues, rekordbox, ready
+}
+
 enum SidebarItem: Hashable {
     case text
     case link
@@ -113,6 +118,12 @@ final class AppModel {
     /// What the last press of Update did, shown next to the button.
     var ytDlpUpdateResult: String?
 
+    // MARK: Onboarding
+    /// Someone who used Setlist before hot cues existed: they only see the new pages of the welcome.
+    private(set) var isExistingUser = false
+    var showOnboarding = false
+    private(set) var onboardingSteps: [OnboardingStep] = []
+
     private let defaults: UserDefaults
     /// rekordbox's settings file. Debug builds accept `-rekordboxSettingsFile <path>` to use a copy.
     let rekordboxSettingsFile: URL
@@ -127,6 +138,7 @@ final class AppModel {
         static let fileNameFormat = "fileNameFormat"
         static let cuePattern = "cuePattern"
         static let hotCuesByDefault = "hotCuesByDefault"
+        static let onboardingDone = "onboardingDone"
     }
 
     /// yt-dlp is killed if it prints nothing for this long, so one dead connection cannot hang a job.
@@ -159,6 +171,14 @@ final class AppModel {
         #endif
         try? FileManager.default.removeItem(at: Self.legacyWorkRoot)
         reloadJobs()
+        #if DEBUG
+        if defaults.bool(forKey: "resetOnboarding") { defaults.removeObject(forKey: Keys.onboardingDone) }
+        #endif
+        // A folder chosen in Settings is saved in the app's own defaults; a launch argument does not count.
+        let savedRoot = Bundle.main.bundleIdentifier.flatMap { defaults.persistentDomain(forName: $0)?[Keys.outputRoot] }
+        isExistingUser = savedRoot != nil || !jobs.isEmpty
+        onboardingSteps = Self.onboardingSteps(existingUser: isExistingUser, rekordboxInstalled: isRekordboxInstalled)
+        showOnboarding = !defaults.bool(forKey: Keys.onboardingDone)
     }
 
     func applyAppearance() {
@@ -733,6 +753,34 @@ final class AppModel {
         guard let j = jobs.firstIndex(where: { $0.id == jobID }),
               let t = jobs[j].tracks.firstIndex(where: { $0.id == id }) else { return }
         change(&jobs[j].tracks[t])
+    }
+
+    // MARK: Onboarding
+
+    /// New users see every page; people who already use Setlist only see what is new. The rekordbox page
+    /// only shows when rekordbox is installed.
+    static func onboardingSteps(existingUser: Bool, rekordboxInstalled: Bool) -> [OnboardingStep] {
+        var steps: [OnboardingStep] = existingUser ? [.hotCues, .rekordbox] : OnboardingStep.allCases
+        if !rekordboxInstalled { steps.removeAll { $0 == .rekordbox } }
+        return steps
+    }
+
+    /// Downloaded songs whose files are still there, for the "find cues for your songs" offer.
+    var songsWithFiles: Int {
+        jobs.reduce(0) { total, job in total + job.tracks.filter { file(of: $0, in: job) != nil }.count }
+    }
+
+    func finishOnboarding(findCuesForExisting: Bool) {
+        defaults.set(true, forKey: Keys.onboardingDone)
+        showOnboarding = false
+        if findCuesForExisting {
+            for job in jobs { findCues(for: nil, in: job) }
+        }
+    }
+
+    func showWelcomeAgain() {
+        onboardingSteps = Self.onboardingSteps(existingUser: false, rekordboxInstalled: isRekordboxInstalled)
+        showOnboarding = true
     }
 
     // MARK: Renames while rekordbox is connected

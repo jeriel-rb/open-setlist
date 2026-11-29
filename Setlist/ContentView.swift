@@ -37,6 +37,10 @@ struct ContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             model.reloadJobs()
         }
+        .sheet(isPresented: $model.showOnboarding) {
+            OnboardingView()
+                .environment(model)
+        }
         .confirmationDialog("Rename while rekordbox is connected?", isPresented: Binding(
             get: { model.pendingRename != nil },
             set: { if !$0 { model.cancelPendingRename() } }

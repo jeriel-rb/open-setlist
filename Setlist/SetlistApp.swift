@@ -15,7 +15,7 @@ struct SetlistApp: App {
                 #endif
         }
         .windowToolbarStyle(.unified)
-        .commands { HelpCommands() }
+        .commands { HelpCommands(model: model) }
 
         Window("Setlist Help", id: HelpCommands.windowID) {
             HelpView()
@@ -32,12 +32,14 @@ struct SetlistApp: App {
 /// Help → Setlist Help (⌘?) opens the app's own help window instead of the empty system one.
 struct HelpCommands: Commands {
     static let windowID = "help"
+    let model: AppModel
     @Environment(\.openWindow) private var openWindow
 
     var body: some Commands {
         CommandGroup(replacing: .help) {
             Button("Setlist Help") { openWindow(id: Self.windowID) }
                 .keyboardShortcut("?", modifiers: .command)
+            Button("Show Welcome Again") { model.showWelcomeAgain() }
         }
     }
 }
