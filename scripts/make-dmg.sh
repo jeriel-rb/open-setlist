@@ -11,7 +11,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 for tool in yt-dlp ffmpeg fpcalc setlist-demucs; do
-  [ -x "bin/$tool" ] || { echo "bin/$tool is missing: run scripts/fetch-tools.sh first" >&2; exit 1; }
+  [ -x "bin/$tool" ] || { echo "bin/$tool is missing: run scripts/fetch-tools.sh (and scripts/build-demucs.sh for setlist-demucs) first" >&2; exit 1; }
 done
 
 xcodegen generate >/dev/null

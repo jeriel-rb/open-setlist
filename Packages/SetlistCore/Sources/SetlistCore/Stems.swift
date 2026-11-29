@@ -168,6 +168,7 @@ public struct StemSplitter: Sendable {
         defer { try? FileManager.default.removeItem(at: work) }
         var made: [StemKind: URL] = [:]
         do {
+            // Everything below writes into `work`; nothing in the folder changes until the end.
             let raw = work.appendingPathComponent("in.f32")
             try await run(ffmpeg, ["-y", "-hide_banner", "-loglevel", "error", "-i", file.path, "-ac", "2", "-ar", "44100", "-f", "f32le", raw.path], tool: .ffmpeg)
 
@@ -191,20 +192,28 @@ public struct StemSplitter: Sendable {
 
             let stem = file.deletingPathExtension().lastPathComponent
             let title = tags["title"] ?? FileNameFormat.split(stem).title
+            // Encode into the work folder first: a stem from before is only replaced once every new one exists.
+            var encoded: [StemKind: URL] = [:]
             for kind in stems {
                 let rawStem = out.appendingPathComponent("\(kind.rawValue).f32")
                 guard FileManager.default.fileExists(atPath: rawStem.path) else { throw ToolError.failed(.demucs, exitCode: 0, stderr: "no \(kind.rawValue) output") }
-                let destination = folder.appendingPathComponent(stem + DerivedKind.stem(kind).suffix + ".mp3")
+                let temp = work.appendingPathComponent("\(kind.rawValue).mp3")
                 var args = ["-y", "-hide_banner", "-loglevel", "error", "-f", "f32le", "-ac", "2", "-ar", "44100", "-i", rawStem.path,
                             "-c:a", "libmp3lame", "-q:a", "2", "-id3v2_version", "3", "-metadata", "title=\(title)\(DerivedKind.stem(kind).suffix)"]
                 for (key, value) in tags.sorted(by: { $0.key < $1.key }) where key != "title" { args += ["-metadata", "\(key)=\(value)"] }
-                args.append(destination.path)
+                args.append(temp.path)
                 try await run(ffmpeg, args, tool: .ffmpeg)
-                made[kind] = destination
+                guard FileManager.default.fileExists(atPath: temp.path) else { throw ToolError.failed(.ffmpeg, exitCode: 0, stderr: "no \(kind.rawValue) file") }
+                encoded[kind] = temp
                 progress(kind, 1)
             }
+            for (kind, temp) in encoded {
+                let destination = folder.appendingPathComponent(stem + DerivedKind.stem(kind).suffix + ".mp3")
+                _ = try FileManager.default.replaceItemAt(destination, withItemAt: temp)
+                made[kind] = destination
+            }
         } catch {
-            for url in made.values { try? FileManager.default.removeItem(at: url) }
+            // Half of a new set would mislead: the stems from before stay as they were.
             throw error
         }
         return made

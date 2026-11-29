@@ -72,6 +72,28 @@ public struct MixLane: Codable, Equatable, Sendable {
         return copy
     }
 
+    /// Moves a clip's start or end to a bar. The start never goes before the stem's own start (the clip
+    /// shifts by what is there), and a clip never gets shorter than a bar.
+    public mutating func trim(clipID: UUID, startBar: Double?, endBar: Double?, barLength: Double, rate: Double) {
+        guard let i = clips.firstIndex(where: { $0.id == clipID }) else { return }
+        var c = clips[i]
+        let endBarNow = c.at + c.length / rate / barLength
+        if let startBar {
+            let wanted = min(max(0, startBar), endBarNow - 1)
+            var deltaSource = (wanted - c.at) * barLength * rate
+            if deltaSource < -c.sourceStart { deltaSource = -c.sourceStart }
+            c.sourceStart += deltaSource
+            c.length -= deltaSource
+            c.at += deltaSource / rate / barLength
+        }
+        if let endBar {
+            let newEnd = max(c.at + 1, endBar)
+            c.length = (newEnd - c.at) * barLength * rate
+        }
+        clips[i] = c
+        sortClips()
+    }
+
     public mutating func sortClips() {
         clips.sort { $0.at < $1.at }
     }

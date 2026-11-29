@@ -9,6 +9,7 @@ struct ExtractStemsSheet: View {
     let tracks: [Track]
     @State private var chosen: Set<StemKind> = Set(StemKind.allCases)
     @State private var downloading = false
+    @State private var work: Task<Void, Never>?
     @State private var failure: String?
 
     private var missingBytes: Int { model.stemModels.missing(for: model.stemQuality).reduce(0) { $0 + $1.bytes } }
@@ -53,7 +54,11 @@ struct ExtractStemsSheet: View {
             }
             HStack {
                 Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Cancel") {
+                    work?.cancel()
+                    dismiss()
+                }
+                .keyboardShortcut(.cancelAction)
                 Button(downloading ? "Downloading…" : "Extract") { start() }
                     .keyboardShortcut(.defaultAction)
                     .buttonStyle(.borderedProminent)
@@ -62,16 +67,19 @@ struct ExtractStemsSheet: View {
         }
         .padding(22)
         .frame(width: 520)
+        .onDisappear { work?.cancel() }
     }
 
     private func start() {
         failure = nil
         downloading = true
-        Task {
+        work = Task {
             do {
                 try await model.downloadModels(for: model.stemQuality)
+                guard !Task.isCancelled else { return }
                 model.extractStems(StemKind.allCases.filter { chosen.contains($0) }, from: tracks, in: job)
                 dismiss()
+            } catch is CancellationError {
             } catch {
                 failure = (error as? LocalizedError)?.errorDescription ?? "The model could not be downloaded: \(error)"
             }
@@ -178,6 +186,7 @@ struct StemSettingsSection: View {
                             model.stemModels.removeAll()
                             onDisk = model.stemModels.bytesOnDisk
                         }
+                        .disabled(model.modelDownload != nil || model.currentDerived != nil)
                     }
                 }
             } label: {

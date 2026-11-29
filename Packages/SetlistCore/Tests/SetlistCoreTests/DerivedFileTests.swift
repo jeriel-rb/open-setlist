@@ -29,6 +29,17 @@ final class DerivedFileTests: XCTestCase {
         XCTAssertNil(old.derived)
     }
 
+    func testUnfinishedWorkIncludesDerivedFiles() {
+        var job = Job(name: "x", kind: .link, tracks: [Track(index: 1, query: "A")])
+        job.tracks[0].status = .done
+        XCTAssertFalse(job.hasUnfinishedWork)
+        job.tracks[0].derived = [DerivedFile(kind: .stem(.vocals), fileName: "a.mp3", status: .working)]
+        XCTAssertTrue(job.hasUnfinishedWork)
+        job.tracks[0].derived = []
+        job.tracks[0].status = .downloading
+        XCTAssertTrue(job.hasUnfinishedWork)
+    }
+
     func testInterruptedDerivedWorkIsMarkedFailedOnLoad() {
         var job = Job(name: "x", kind: .link, tracks: [Track(index: 1, query: "A")])
         job.tracks[0].status = .done

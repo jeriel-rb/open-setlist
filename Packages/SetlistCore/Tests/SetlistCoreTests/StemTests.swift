@@ -130,6 +130,31 @@ final class StemSplitterTests: XCTestCase {
         XCTAssertEqual(Array(progress.lines.prefix(4)), ["vocals 0.25", "bass 0.25", "vocals 0.3", "bass 0.3"])
     }
 
+    func testFailureLeavesExistingStemsUntouched() async throws {
+        let runner = FakeRunner()
+        runner.fallback = { call in
+            if call.executable == "setlist-demucs" {
+                let out = URL(fileURLWithPath: call.arguments[2])
+                try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+                try? Data([1]).write(to: out.appendingPathComponent("vocals.f32"))
+                return .ok("DONE vocals x\n")   // drums never arrives
+            }
+            if call.executable == "ffmpeg", let last = call.arguments.last, last.hasSuffix(".mp3") { try? Data([3]).write(to: URL(fileURLWithPath: last)) }
+            return .ok()
+        }
+        let song = dir.appendingPathComponent("01 - A - B.mp3")
+        try Data([0]).write(to: song)
+        let oldVocals = dir.appendingPathComponent("01 - A - B [Vocals].mp3")
+        try Data([9, 9, 9]).write(to: oldVocals)
+        let splitter = StemSplitter(runner: runner, locator: try TestTools.locator(), modelDirectory: dir)
+        do {
+            _ = try await splitter.split(file: song, stems: [.vocals, .drums], quality: .fast, threads: 2, tags: [:]) { _, _ in }
+            XCTFail("must throw: no drums")
+        } catch {}
+        XCTAssertEqual(try Data(contentsOf: oldVocals), Data([9, 9, 9]), "the stem from before is still there")
+        XCTAssertEqual(Set(try FileManager.default.contentsOfDirectory(atPath: dir.path)), ["01 - A - B.mp3", "01 - A - B [Vocals].mp3"])
+    }
+
     func testFastQualityPassesFastAndFailureLeavesNoStems() async throws {
         let runner = FakeRunner()
         runner.fallback = { call in call.executable == "setlist-demucs" ? .fail("no model") : .ok() }

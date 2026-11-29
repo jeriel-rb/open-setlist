@@ -193,6 +193,11 @@ public extension Job {
 
     var hasActiveTracks: Bool { tracks.contains { $0.status.isActive } }
 
+    /// True while anything is still being downloaded, or a stem or key copy is still being made.
+    var hasUnfinishedWork: Bool {
+        hasActiveTracks || tracks.contains { ($0.derived ?? []).contains { $0.status == .working } }
+    }
+
     /// Tracks that a retry would run again.
     var retryableCount: Int { tracks.filter { $0.status == .failed || $0.status == .cancelled }.count }
 

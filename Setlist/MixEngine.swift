@@ -39,6 +39,11 @@ final class MixEngine {
     private var playbackStart: (hostTime: UInt64, timeline: Double)?
     private var ticker: Timer?
 
+    /// Timers hold no strong reference to the engine, but one would keep firing after the engine is gone.
+    deinit {
+        MainActor.assumeIsolated { ticker?.invalidate() }
+    }
+
     // MARK: Loading
 
     /// Builds the graph for these clips. Playback stops.

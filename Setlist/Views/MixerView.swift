@@ -34,7 +34,7 @@ struct MixerView: View {
             reload()
         }
         .onDisappear { engine.stop() }
-        .onChange(of: job?.tracks) { _, _ in reload(keepPlaying: true) }
+        .onChange(of: job.map(mixInputs)) { _, _ in reload(keepPlaying: true) }
         .navigationTitle(job.map { "Mixer — \($0.name)" } ?? "Mixer")
     }
 
@@ -139,9 +139,11 @@ struct MixerView: View {
                 .disabled(choices.isEmpty || mix.masterTrackID == nil)
                 HStack(spacing: 8) {
                     Slider(value: Binding(get: { lane.gain }, set: { value in
-                        update(kind, undo: false) { $0.gain = value }
+                        update(kind, undo: false, save: false) { $0.gain = value }
                         engine.setGain(value, muted: lane.muted, for: kind)
-                    }), in: 0...1.5)
+                    }), in: 0...1.5) { editing in
+                        if !editing, let current = self.mix { model.saveMix(current, in: jobID) }
+                    }
                     .frame(width: 90)
                     Toggle("Mute", isOn: Binding(get: { lane.muted }, set: { muted in
                         update(kind, undo: false) { $0.muted = muted }
@@ -196,6 +198,24 @@ struct MixerView: View {
         return max(0, ((engine.currentTime - grid.masterFirstBeat) / grid.barLength).rounded())
     }
 
+    /// What the engine depends on: the stems the mix plays and the master's grid. Progress notes, hot
+    /// cues of other songs and downloads elsewhere in the folder do not count.
+    private func mixInputs(_ job: Job) -> [String] {
+        guard let mix else { return [] }
+        var keys: [String] = []
+        if let master = job.tracks.first(where: { $0.id == mix.masterTrackID }) {
+            keys.append("master \(master.id) \(master.bpm ?? 0) \(master.key ?? "") \(MixPlan.firstBeat(of: master)) \(master.duration ?? 0)")
+        }
+        for lane in mix.lanes {
+            for clip in lane.clips {
+                let track = job.tracks.first { $0.id == clip.trackID }
+                let derived = track?.derived?.first { $0.id == clip.derivedID }
+                keys.append("\(clip.derivedID) \(derived?.status.rawValue ?? "gone") \(derived?.fileName ?? "") \(track?.bpm ?? 0) \(track?.key ?? "") \(track.map(MixPlan.firstBeat) ?? 0)")
+            }
+        }
+        return keys
+    }
+
     private func laneKind(of clipID: UUID) -> StemKind? {
         mix?.lanes.first { $0.clips.contains { $0.id == clipID } }?.kind
     }
@@ -203,18 +223,18 @@ struct MixerView: View {
     // MARK: Edits
 
     /// Changes one lane, saves, reloads the engine and registers an undo step.
-    private func update(_ kind: StemKind, undo: Bool = true, replan: Bool = false, _ change: (inout MixLane) -> Void) {
+    private func update(_ kind: StemKind, undo: Bool = true, replan: Bool = false, save: Bool = true, _ change: (inout MixLane) -> Void) {
         guard var mix else { return }
         let before = mix
         var lane = mix.lane(kind)
         change(&lane)
         mix.setLane(lane)
-        commit(mix, before: undo ? before : nil, replan: replan)
+        commit(mix, before: undo ? before : nil, replan: replan, save: save)
     }
 
-    private func commit(_ mix: Mix, before: Mix?, replan: Bool) {
+    private func commit(_ mix: Mix, before: Mix?, replan: Bool, save: Bool = true) {
         self.mix = mix
-        model.saveMix(mix, in: jobID)
+        if save { model.saveMix(mix, in: jobID) }
         if let before {
             undoManager?.registerUndo(withTarget: model) { [self] _ in
                 Task { @MainActor in commit(before, before: mix, replan: true) }
@@ -280,23 +300,7 @@ struct MixerView: View {
         guard let job, let mix, let clip = mix.lane(kind).clips.first(where: { $0.id == id }),
               let track = job.tracks.first(where: { $0.id == clip.trackID }) else { return }
         let rate = model.mixMatch(for: track, mix: mix, in: job).rate
-        update(kind, replan: true) { lane in
-            guard let i = lane.clips.firstIndex(where: { $0.id == id }) else { return }
-            var c = lane.clips[i]
-            let endBarNow = c.at + c.length / rate / grid.barLength
-            if let startBar {
-                let newStart = min(max(0, startBar), endBarNow - 1)
-                let deltaSource = (newStart - c.at) * grid.barLength * rate
-                c.sourceStart = max(0, c.sourceStart + deltaSource)
-                c.length -= deltaSource
-                c.at = newStart
-            }
-            if let endBar {
-                let newEnd = max(c.at + 1, endBar)
-                c.length = (newEnd - c.at) * grid.barLength * rate
-            }
-            lane.clips[i] = c
-        }
+        update(kind, replan: true) { $0.trim(clipID: id, startBar: startBar, endBar: endBar, barLength: grid.barLength, rate: rate) }
     }
 
     private func setMaster(_ id: UUID?) {

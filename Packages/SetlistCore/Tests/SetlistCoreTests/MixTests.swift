@@ -122,6 +122,26 @@ final class MixClipTests: XCTestCase {
         XCTAssertEqual(MixPlan.clipSchedule(clip, barLength: 2, masterFirstBeat: 0.5, rate: 0.5, sampleRate: 100, from: 60).frameCount, 0)
     }
 
+    func testTrimClampsToTheStemAndKeepsTheBeat() {
+        // A whole-stem clip whose source starts at its first beat (0.5 s), at rate 1, 2 s a bar.
+        var lane = self.lane(with: [MixClip(trackID: UUID(), derivedID: UUID(), sourceStart: 0.5, length: 40, at: 4)])
+        let id = lane.clips[0].id
+        // Dragging the left edge one bar earlier would need 2 s of stem before the first beat; only 0.5 s exists,
+        // so the clip moves by that quarter bar and no further: what plays at bar 4 is still the first beat.
+        lane.trim(clipID: id, startBar: 3, endBar: nil, barLength: 2, rate: 1)
+        XCTAssertEqual(lane.clips[0].sourceStart, 0, accuracy: 1e-9)
+        XCTAssertEqual(lane.clips[0].at, 3.75, accuracy: 1e-9)
+        XCTAssertEqual(lane.clips[0].length, 40.5, accuracy: 1e-9)
+        // Trimming the start later drops stem; trimming the end shortens it; never under one bar.
+        lane.trim(clipID: id, startBar: 5.75, endBar: nil, barLength: 2, rate: 1)
+        XCTAssertEqual(lane.clips[0].sourceStart, 4, accuracy: 1e-9)
+        XCTAssertEqual(lane.clips[0].length, 36.5, accuracy: 1e-9)
+        lane.trim(clipID: id, startBar: nil, endBar: 9.75, barLength: 2, rate: 1)
+        XCTAssertEqual(lane.clips[0].length, 8, accuracy: 1e-9)
+        lane.trim(clipID: id, startBar: nil, endBar: 5.75, barLength: 2, rate: 1)
+        XCTAssertEqual(lane.clips[0].length, 2, accuracy: 1e-9)
+    }
+
     func testClipsRoundTrip() throws {
         var mix = Mix(name: "m", masterTrackID: nil)
         var lane = mix.lane(.drums)

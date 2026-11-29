@@ -783,18 +783,19 @@ final class AppModel {
     /// Fetches the model files `quality` still needs, one after another, reporting through `modelDownload`.
     func downloadModels(for quality: StemQuality) async throws {
         let models = stemModels
+        guard modelDownload == nil else { throw StemModels.Error.download("a download is already running") }
+        defer { modelDownload = nil }
         for file in models.missing(for: quality) {
+            try Task.checkCancellation()
             modelDownload = (file.name, 0)
             do {
                 try await models.download(file) { fraction in
                     Task { @MainActor in self.modelDownload = (file.name, fraction) }
                 }
             } catch {
-                modelDownload = nil
                 throw error
             }
         }
-        modelDownload = nil
     }
 
     /// Queues stems for every song that has a file. The sheet has already made sure the models are there.
@@ -839,10 +840,17 @@ final class AppModel {
         }
         // Start every entry as working; an earlier copy of the same kind is replaced.
         updateTrack(track.id, in: job.id) { t in
-            var derived = (t.derived ?? []).filter { !kinds.contains($0.kind) }
+            var derived = t.derived ?? []
             for kind in kinds {
-                derived.append(DerivedFile(kind: kind, fileName: t.derivedFileName(for: kind), status: .working,
-                                           bpm: t.bpm, key: { if case let .key(c) = kind { return c } else { return t.key } }()))
+                if let i = derived.firstIndex(where: { $0.kind == kind }) {
+                    // Made before: the old file stays until the new one replaces it.
+                    derived[i].status = .working
+                    derived[i].note = nil
+                    derived[i].fileName = t.derivedFileName(for: kind)
+                } else {
+                    derived.append(DerivedFile(kind: kind, fileName: t.derivedFileName(for: kind), status: .working,
+                                               bpm: t.bpm, key: { if case let .key(c) = kind { return c } else { return t.key } }()))
+                }
             }
             t.derived = derived
             if case .key = task.work { t.activity = "Changing key" } else { t.activity = "Extracting stems" }
@@ -897,10 +905,13 @@ final class AppModel {
             }
         } catch {
             let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            let folder = file.deletingLastPathComponent()
             updateTrack(trackID, in: jobID) { t in
                 for d in t.derived?.indices ?? 0..<0 where kinds.contains(t.derived![d].kind) {
-                    t.derived![d].status = .failed
-                    t.derived![d].note = message
+                    // A stem from before is still there: it stays usable, with the failure noted.
+                    let stillThere = FileManager.default.fileExists(atPath: folder.appendingPathComponent(t.derived![d].fileName).path)
+                    t.derived![d].status = stillThere ? .done : .failed
+                    t.derived![d].note = stillThere ? "Kept the earlier one: \(message)" : message
                 }
                 t.activity = nil
             }
@@ -913,7 +924,10 @@ final class AppModel {
 
     /// The folder's mix, made on first use.
     func mix(for job: Job) -> Mix {
-        if let mix = job.mixes?.first { return migratedMix(mix, in: job) }
+        if var mix = job.mixes?.first {
+            if let master = mix.masterTrackID, !job.tracks.contains(where: { $0.id == master }) { mix.masterTrackID = nil }
+            return migratedMix(mix, in: job)
+        }
         let master = job.tracks.first { $0.status == .done && $0.bpm != nil && ($0.derived ?? []).contains { $0.status == .done } }
         return Mix(name: master.map { "Mix of \($0.displayName)" } ?? "Mix", masterTrackID: master?.id)
     }
@@ -1004,7 +1018,13 @@ final class AppModel {
         var track = Track(index: index, query: name)
         track.status = .done
         let format = current.fileNameFormat ?? .standard
-        let output = dir.appendingPathComponent(format.fileName(index: index, text: name)).appendingPathExtension("mp3")
+        var output = dir.appendingPathComponent(format.fileName(index: index, text: name)).appendingPathExtension("mp3")
+        // Never over a song that is there (a numberless name format, or an export with the same name twice).
+        var attempt = 2
+        while FileManager.default.fileExists(atPath: output.path) {
+            output = dir.appendingPathComponent(format.fileName(index: index, text: "\(name) \(attempt)")).appendingPathExtension("mp3")
+            attempt += 1
+        }
         var tags = ["title": name]
         if let master = current.tracks.first(where: { $0.id == mix.masterTrackID }) {
             if let bpm = master.bpm { tags["TBPM"] = String(bpm) }
@@ -1019,9 +1039,10 @@ final class AppModel {
         syncRekordbox()
         // BPM, key and hot cues, the way a download gets them.
         let pattern = cuePattern
+        let exported = output
         let analysed = await Task.detached(priority: .utility) { () -> TrackAnalysis? in
-            guard var analysis = try? AudioAnalyzer().analyze(file: output) else { return nil }
-            analysis.cues = (try? CueDetector().detect(file: output, pattern: pattern, bpmHint: analysis.bpm)) ?? []
+            guard var analysis = try? AudioAnalyzer().analyze(file: exported) else { return nil }
+            analysis.cues = (try? CueDetector().detect(file: exported, pattern: pattern, bpmHint: analysis.bpm)) ?? []
             return analysis
         }.value
         if let analysed {
@@ -1301,7 +1322,7 @@ final class AppModel {
         do {
             var loaded = try store.loadAll()
             for i in loaded.indices {
-                if runningTasks[loaded[i].id] != nil || findingCues.contains(loaded[i].id) {
+                if runningTasks[loaded[i].id] != nil || findingCues.contains(loaded[i].id) || currentDerived?.jobID == loaded[i].id {
                     // The copy in memory is newer than the file: it has live progress (downloads, or cues found
                     // so far) and any pending rename.
                     if let live = job(id: loaded[i].id) { loaded[i] = live }
@@ -1311,7 +1332,7 @@ final class AppModel {
                         loaded[i].tracks[t].activity = nil
                     }
                     try? store.save(loaded[i])
-                } else if loaded[i].hasActiveTracks {
+                } else if loaded[i].hasUnfinishedWork {
                     // Still "in progress" on disk but nothing is running it: a quit or crash cut it off.
                     loaded[i] = loaded[i].markingInterrupted()
                     try? store.save(loaded[i])
@@ -1429,7 +1450,9 @@ final class AppModel {
     }
 
     /// Running jobs keep writing to the folder they started in, so the folder cannot change under them.
-    var canChangeOutputFolder: Bool { !isWorking && findingCues.isEmpty && !isMovingLibrary }
+    var canChangeOutputFolder: Bool {
+        !isWorking && findingCues.isEmpty && !isMovingLibrary && derivedQueue.isEmpty && currentDerived == nil && !isExportingMix && modelDownload == nil
+    }
 
     /// True while job folders are being moved to a new Setlist folder (slow across drives).
     private(set) var isMovingLibrary = false
