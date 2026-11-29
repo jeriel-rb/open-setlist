@@ -10,7 +10,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-for tool in yt-dlp ffmpeg fpcalc; do
+for tool in yt-dlp ffmpeg fpcalc setlist-demucs; do
   [ -x "bin/$tool" ] || { echo "bin/$tool is missing: run scripts/fetch-tools.sh first" >&2; exit 1; }
 done
 
@@ -41,7 +41,7 @@ if [ -n "${NOTARIZE:-}" ]; then
 </plist>
 PLIST
   codesign --force --sign - --options runtime --entitlements "$ENTITLEMENTS" "$BIN/yt-dlp"
-  codesign --force --sign - --options runtime "$BIN/ffmpeg" "$BIN/fpcalc"
+  codesign --force --sign - --options runtime "$BIN/ffmpeg" "$BIN/fpcalc" "$BIN/setlist-demucs"
 
   TEAM=$(xcodebuild -project Setlist.xcodeproj -scheme Setlist -configuration Release -showBuildSettings 2>/dev/null \
     | awk '/ DEVELOPMENT_TEAM = /{print $3; exit}')

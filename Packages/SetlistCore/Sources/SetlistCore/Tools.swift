@@ -5,6 +5,8 @@ public enum Tool: String, Sendable, CaseIterable {
     case ytDlp = "yt-dlp"
     case ffmpeg
     case fpcalc
+    /// Our driver for demucs.cpp, built by scripts/build-demucs.sh.
+    case demucs = "setlist-demucs"
 }
 
 public enum ToolError: Error, LocalizedError, Equatable {

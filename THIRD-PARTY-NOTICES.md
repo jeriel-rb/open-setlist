@@ -20,3 +20,7 @@ ShazamKit is part of macOS and is not included in the download.
 ## Brand icons (Setlist/Assets.xcassets/brand-*)
 
 YouTube, SoundCloud and Spotify marks from Simple Icons (https://simpleicons.org), CC0 1.0. The marks belong to their owners and are shown only to say which services Setlist works with.
+
+## demucs.cpp (bin/setlist-demucs)
+
+Stem separation uses demucs.cpp by Sevag Hanssian (https://github.com/sevagh/demucs.cpp), MIT License, with Eigen (MPL 2.0, header-only). The Hybrid Transformer Demucs models it runs were trained by Meta AI (https://github.com/facebookresearch/demucs, MIT) and are downloaded on first use from https://huggingface.co/datasets/Retrobear/demucs.cpp.
