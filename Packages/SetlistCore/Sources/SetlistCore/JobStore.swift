@@ -14,6 +14,35 @@ public struct JobStore: Sendable {
         self.root = root
     }
 
+    /// The Setlist folder for a place picked in a folder dialog: the picked folder itself when it is named
+    /// Setlist, otherwise a Setlist folder inside it (picking Desktop gives Desktop/Setlist).
+    public static func libraryRoot(forPicked url: URL) -> URL {
+        url.lastPathComponent == "Setlist" ? url : url.appendingPathComponent("Setlist", isDirectory: true)
+    }
+
+    /// Moves every job folder (a folder holding `job.json`) from this root into `newRoot`, creating it.
+    /// A folder whose name is already taken there stays where it is and is listed in `skipped`; other files
+    /// and folders are left alone.
+    public func moveJobFolders(to newRoot: URL) throws -> (moved: Int, skipped: [String]) {
+        let fm = FileManager.default
+        try fm.createDirectory(at: newRoot, withIntermediateDirectories: true)
+        guard fm.fileExists(atPath: root.path) else { return (0, []) }
+        var moved = 0
+        var skipped: [String] = []
+        let entries = try fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
+        for dir in entries.sorted(by: { $0.lastPathComponent < $1.lastPathComponent })
+        where fm.fileExists(atPath: dir.appendingPathComponent(Self.jobFileName).path) {
+            let destination = newRoot.appendingPathComponent(dir.lastPathComponent, isDirectory: true)
+            if fm.fileExists(atPath: destination.path) {
+                skipped.append(dir.lastPathComponent)
+                continue
+            }
+            try fm.moveItem(at: dir, to: destination)
+            moved += 1
+        }
+        return (moved, skipped)
+    }
+
     /// File names are capped well under the 255-byte limit, leaving room for the `NN - ` prefix and
     /// yt-dlp's temporary extensions (`.f251.webm.part`).
     public static let maxFileNameBytes = 180

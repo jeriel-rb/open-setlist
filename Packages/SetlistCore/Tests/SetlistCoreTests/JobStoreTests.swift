@@ -183,4 +183,37 @@ final class JobStoreTests: XCTestCase {
         try store.writeTracklist(plain)
         XCTAssertEqual(try String(contentsOf: plainDir.appendingPathComponent("tracklist.txt"), encoding: .utf8), "E - F\n")
     }
+
+    func testLibraryRootRule() {
+        XCTAssertEqual(JobStore.libraryRoot(forPicked: URL(fileURLWithPath: "/Users/x/Desktop")).path, "/Users/x/Desktop/Setlist")
+        XCTAssertEqual(JobStore.libraryRoot(forPicked: URL(fileURLWithPath: "/Users/x/Music/Setlist")).path, "/Users/x/Music/Setlist")
+    }
+
+    func testMoveJobFolders() throws {
+        let old = JobStore(root: root.appendingPathComponent("old"))
+        var a = Job(name: "A", kind: .link, tracks: [])
+        var b = Job(name: "B", kind: .link, tracks: [])
+        try old.save(a)
+        try old.save(b)
+        _ = try old.directory(for: &a)
+        _ = try old.directory(for: &b)
+        try Data("mp3".utf8).write(to: old.root.appendingPathComponent("A/01 - x.mp3"))
+        try FileManager.default.createDirectory(at: old.root.appendingPathComponent("Other"), withIntermediateDirectories: true)
+        try Data("<xml/>".utf8).write(to: old.root.appendingPathComponent("rekordbox.xml"))
+        let newRoot = root.appendingPathComponent("new/Setlist")
+        try FileManager.default.createDirectory(at: newRoot.appendingPathComponent("B"), withIntermediateDirectories: true)
+
+        let result = try old.moveJobFolders(to: newRoot)
+
+        XCTAssertEqual(result.moved, 1)
+        XCTAssertEqual(result.skipped, ["B"])
+        let fm = FileManager.default
+        XCTAssertTrue(fm.fileExists(atPath: newRoot.appendingPathComponent("A/01 - x.mp3").path))
+        XCTAssertTrue(fm.fileExists(atPath: newRoot.appendingPathComponent("A/job.json").path))
+        XCTAssertFalse(fm.fileExists(atPath: old.root.appendingPathComponent("A").path))
+        XCTAssertTrue(fm.fileExists(atPath: old.root.appendingPathComponent("Other").path))
+        XCTAssertTrue(fm.fileExists(atPath: old.root.appendingPathComponent("rekordbox.xml").path))
+        XCTAssertTrue(fm.fileExists(atPath: old.root.appendingPathComponent("B/job.json").path))
+        XCTAssertEqual(try JobStore(root: newRoot).loadAll().map(\.name), ["A"])
+    }
 }
