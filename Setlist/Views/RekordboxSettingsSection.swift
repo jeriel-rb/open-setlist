@@ -16,7 +16,14 @@ struct RekordboxSettingsSection: View {
         Section("rekordbox") {
             LabeledContent("Status") {
                 HStack {
-                    Text(status)
+                    if model.isRekordboxConnected {
+                        Label(status, systemImage: "checkmark.circle.fill")
+                            .foregroundStyle(.green)
+                            .fontWeight(.medium)
+                    } else {
+                        Label(status, systemImage: model.isRekordboxInstalled ? "circle.dashed" : "xmark.circle")
+                            .foregroundStyle(.secondary)
+                    }
                     if model.isRekordboxConnected {
                         Button("Show File in Finder") {
                             NSWorkspace.shared.activateFileViewerSelecting([model.rekordboxXMLURL])
