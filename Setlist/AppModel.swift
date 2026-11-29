@@ -181,6 +181,13 @@ final class AppModel {
         if defaults.bool(forKey: "resetOnboarding") { defaults.removeObject(forKey: Keys.onboardingDone) }
         // `-openJob <name>` opens that folder at launch, for pictures of the songs table.
         if let name = defaults.string(forKey: "openJob"), let job = jobs.first(where: { $0.name == name }) { selection = .job(job.id) }
+        // `-debugSheet stems|key` opens that sheet for the opened folder's first song, for pictures and crash hunting.
+        if let which = defaults.string(forKey: "debugSheet"), case let .job(id) = selection, let job = job(id: id), let track = job.tracks.first {
+            if which == "stems" { extractRequest = (job, [track]) } else if which == "key" { keyRequest = (job, track) }
+            // "stems-go" skips the sheet and starts the work, with the Fast model.
+            if which == "stems-go" { stemQuality = .fast; extractStems(StemKind.allCases, from: [track], in: job) }
+            if which == "key-go" { changeKey(of: track, in: job, to: "8A") }
+        }
         #endif
         // A folder chosen in Settings is saved in the app's own defaults; a launch argument does not count.
         let savedRoot = Bundle.main.bundleIdentifier.flatMap { defaults.persistentDomain(forName: $0)?[Keys.outputRoot] }

@@ -148,7 +148,10 @@ struct JobProgressView: View {
                 }
                 .width(job.kind == .youtubeSet ? 64 : 0)
                 TableColumn("Track", value: \.displayName) { row in
-                    TrackNameCell(row: row, job: job)
+                    // The model is handed over, not read from the environment: child rows that a disclosure
+                    // opens are built inside AppKit's animation, where the environment is not there yet
+                    // ("No Observable object of type AppModel found", a crash).
+                    TrackNameCell(row: row, job: job, model: model)
                 }
                 TableColumn("BPM", value: \.bpmOrLast) { row in
                     Text(row.bpmText).monospacedDigit().foregroundStyle(.secondary)
@@ -280,6 +283,17 @@ struct JobProgressView: View {
             }
         }
         .padding(20)
+        #if DEBUG
+        // `-debugToggleRows YES` folds every song at launch and opens them again, the way clicks on the
+        // disclosure triangles do, for crash hunting without a mouse.
+        .onAppear {
+            guard UserDefaults.standard.bool(forKey: "debugToggleRows") else { return }
+            collapsed = Set(job.tracks.map(\.id))
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { withAnimation { collapsed = [] } }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { withAnimation { collapsed = Set(job.tracks.map(\.id)) } }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { withAnimation { collapsed = [] } }
+        }
+        #endif
         // A text field keeps focus when you click bare window background, so end the edit here.
         .contentShape(Rectangle())
         .onTapGesture { titleFocused = false }
@@ -518,9 +532,9 @@ extension DerivedKind {
 
 /// The Track column: the song's name and what is happening to it, or a copy's kind and state.
 private struct TrackNameCell: View {
-    @Environment(AppModel.self) private var model
     let row: TrackRow
     let job: Job
+    let model: AppModel
 
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
