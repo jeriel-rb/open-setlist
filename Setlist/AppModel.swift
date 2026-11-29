@@ -148,11 +148,23 @@ final class AppModel {
         // As many at once as this Mac's processor suits.
         options.concurrency = DownloadOptions.recommendedConcurrency()
         options.fileNameFormat = job.fileNameFormat ?? .standard
+        let findsCues = job.findsCues ?? false
+        options.findsCues = findsCues
+        let pattern = CuePattern.standard
         let ffmpeg = FFmpeg(runner: runner, locator: locator)
         return Downloader(runner: runner, locator: locator, options: options) { url in
             // CPU-heavy, so keep it off the cooperative pool's main lanes.
-            let analysis = await Task.detached(priority: .utility) { try? AudioAnalyzer().analyze(file: url) }.value
-            if let analysis { try? await ffmpeg.writeTags(file: url, bpm: analysis.bpm, key: analysis.id3Key) }
+            var analysis = await Task.detached(priority: .utility) { try? AudioAnalyzer().analyze(file: url) }.value
+            if let found = analysis { try? await ffmpeg.writeTags(file: url, bpm: found.bpm, key: found.id3Key) }
+            if findsCues {
+                // A song whose cues cannot be found still downloads; its pads just stay empty.
+                let hint = analysis?.bpm
+                let cues = await Task.detached(priority: .utility) {
+                    (try? CueDetector().detect(file: url, pattern: pattern, bpmHint: hint)) ?? []
+                }.value
+                analysis?.cues = cues
+            }
+            analysis?.duration = AudioLoader.duration(of: url)
             return analysis
         }
     }
@@ -507,6 +519,7 @@ final class AppModel {
         var job = job
         // Fixed at the start, so changing Settings mid-download cannot give one folder two naming styles.
         if job.fileNameFormat == nil { job.fileNameFormat = fileNameFormat }
+        if job.findsCues == nil { job.findsCues = true }
         do {
             _ = try store.directory(for: &job)
             try store.save(job)

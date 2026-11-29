@@ -83,6 +83,23 @@ final class SetRunnerTests: XCTestCase {
         XCTAssertEqual(try store.loadAll().first?.tracks.map(\.bpm), [100, 100, 100])
     }
 
+    func testCuesAreStoredOnTracksFoundWhileListening() async throws {
+        let runner = makeRunner(mixSeconds: 180)
+        let locator = try TestTools.locator()
+        let downloader = Downloader(runner: runner, locator: locator) { _ in
+            var analysis = TrackAnalysis(bpm: 100, camelot: "3A", keyName: "A# minor")
+            analysis.cues = [HotCue(slot: 0, name: "Start", seconds: 0.5, color: .green, mark: .start)]
+            analysis.duration = 180
+            return analysis
+        }
+        var setRunner = SetRunner(fetcher: MixFetcher(runner: runner, locator: locator),
+                                  matcher: FakeMatcher(hits: [a, a, b, b, c, c]), downloader: downloader, store: store)
+        setRunner.delay = .zero
+        let finished = await setRunner.run(job: makeJob()) { _ in }
+        XCTAssertEqual(finished.tracks.map { $0.cues?.count }, [1, 1, 1])
+        XCTAssertEqual(finished.tracks.map(\.duration), [180, 180, 180])
+    }
+
     func testKeepMixRenamesTheAudio() async throws {
         var setRunner = try makeSetRunner(makeRunner(mixSeconds: 60), matcher: FakeMatcher(hits: [a, a]))
         setRunner.keepMix = true

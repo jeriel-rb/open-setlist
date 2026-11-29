@@ -284,7 +284,7 @@ public struct SetRunner: Sendable {
                 if let source = downloaded.source { $0.sourceURL = source }
                 if downloader.analyzer != nil {
                     $0.status = .analyzing
-                    $0.activity = "Analysing BPM and key"
+                    $0.activity = downloader.options.analysisActivity
                 }
             }
             publish()
@@ -297,6 +297,8 @@ public struct SetRunner: Sendable {
                     $0.bpm = analysis.bpm
                     $0.key = analysis.camelot
                     $0.keyName = analysis.keyName
+                    if let cues = analysis.cues { $0.cues = cues }
+                    if let duration = analysis.duration { $0.duration = duration }
                 }
             }
         case .failure(.cancelled):

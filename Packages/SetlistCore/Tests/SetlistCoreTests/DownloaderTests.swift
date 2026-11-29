@@ -279,6 +279,41 @@ final class DownloaderTests: XCTestCase {
         XCTAssertTrue(seen.lines.contains("analyzing:Analysing BPM and key"), "\(seen.lines)")
     }
 
+    private func analysisWithCues() -> TrackAnalysis {
+        var analysis = TrackAnalysis(bpm: 125, camelot: "6A", keyName: "G minor")
+        analysis.cues = [HotCue(slot: 0, name: "Start", seconds: 0.156, color: .green, mark: .start)]
+        analysis.duration = 200
+        return analysis
+    }
+
+    private func downloadOne(findsCues: Bool, onUpdate: @escaping @Sendable (Track) -> Void = { _ in }) async throws -> Job {
+        let runner = FakeRunner()
+        runner.fallback = { call in
+            let stem = call.arguments[call.arguments.firstIndex(of: "-o")! + 1].replacingOccurrences(of: ".%(ext)s", with: ".mp3")
+            return .ok(stem + "\n")
+        }
+        let store = JobStore(root: root)
+        var job = Job(name: "set", kind: .pasteList, tracks: [Track(index: 1, query: "A - B")])
+        _ = try store.directory(for: &job)
+        var options = DownloadOptions()
+        options.findsCues = findsCues
+        let analysis = analysisWithCues()
+        let downloader = Downloader(runner: runner, locator: locator, options: options, analyzer: { _ in analysis })
+        return await downloader.downloadAll(job: job, store: store, onUpdate: onUpdate)
+    }
+
+    func testAnalysisCuesReachTrack() async throws {
+        let finished = try await downloadOne(findsCues: true)
+        XCTAssertEqual(finished.tracks[0].cues?.count, 1)
+        XCTAssertEqual(finished.tracks[0].duration, 200)
+    }
+
+    func testCueActivityText() async throws {
+        let seen = LineCollector()
+        _ = try await downloadOne(findsCues: true) { seen.append($0.activity ?? "-") }
+        XCTAssertTrue(seen.lines.contains("Analysing BPM, key and hot cues"), "\(seen.lines)")
+    }
+
     func testLiveDownloadOneTrack() async throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["SETLIST_LIVE"] == "1", "set SETLIST_LIVE=1 to run")
         let repoBin = URL(fileURLWithPath: #filePath)

@@ -9,8 +9,13 @@ public struct DownloadOptions: Sendable {
     public var fileNameFormat: FileNameFormat = .standard
     /// How long to wait before trying again after a site refuses for a moment. Longer on the second wait.
     public var retryPause: Duration = .seconds(3)
+    /// Whether the analysis after each download also finds hot cues; only changes what the row says.
+    public var findsCues: Bool = false
 
     public init() {}
+
+    /// What a row says while its file is analysed.
+    public var analysisActivity: String { findsCues ? "Analysing BPM, key and hot cues" : "Analysing BPM and key" }
 
     /// How many downloads suit a Mac with `cores` processor cores: half of them, since each download also
     /// converts to MP3, at least 2, and never more than 6 so a site is not hit hard enough to refuse.
@@ -253,7 +258,7 @@ public struct Downloader: Sendable {
                         state.setSource(track.id, downloaded.source)
                         state.setName(track.id, downloaded.name)
                         if let analyzer {
-                            state.set(track.id, status: .analyzing, path: url.path, note: nil, activity: "Analysing BPM and key")
+                            state.set(track.id, status: .analyzing, path: url.path, note: nil, activity: options.analysisActivity)
                             onUpdate(state.track(track.id))
                             let analysis = await analyzer(url)
                             state.setAnalysis(track.id, analysis)
@@ -352,6 +357,8 @@ private final class JobState: @unchecked Sendable {
             _job.tracks[i].bpm = analysis.bpm
             _job.tracks[i].key = analysis.camelot
             _job.tracks[i].keyName = analysis.keyName
+            if let cues = analysis.cues { _job.tracks[i].cues = cues }
+            if let duration = analysis.duration { _job.tracks[i].duration = duration }
         }
     }
 
