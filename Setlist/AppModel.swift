@@ -705,21 +705,22 @@ final class AppModel {
     static let findingCuesActivity = "Finding hot cues"
 
     /// Finds hot cues again for the songs `ids` of `job` (every song when nil) that have a file, with the
-    /// pattern in Settings. Songs whose cues cannot be found get none.
-    func findCues(for ids: Set<Track.ID>?, in job: Job) {
-        guard let i = jobs.firstIndex(where: { $0.id == job.id }), canEditTracks(of: jobs[i]) else { return }
+    /// pattern in Settings. Songs whose cues cannot be found get none. Returns the work, to wait for it.
+    @discardableResult
+    func findCues(for ids: Set<Track.ID>?, in job: Job) -> Task<Void, Never>? {
+        guard let i = jobs.firstIndex(where: { $0.id == job.id }), canEditTracks(of: jobs[i]) else { return nil }
         let current = jobs[i]
         let work: [(id: UUID, file: URL, bpm: Int?)] = current.tracks.compactMap { track in
             guard ids?.contains(track.id) ?? true, let file = file(of: track, in: current) else { return nil }
             return (track.id, file, track.bpm)
         }
-        guard !work.isEmpty else { return }
+        guard !work.isEmpty else { return nil }
         let jobID = job.id
         findingCues.insert(jobID)
         for item in work { updateTrack(item.id, in: jobID) { $0.activity = Self.findingCuesActivity } }
         let pattern = cuePattern
         let workers = DownloadOptions.recommendedConcurrency()
-        Task {
+        return Task {
             await withTaskGroup(of: (UUID, [HotCue], Double?).self) { group in
                 var next = 0
                 func start(_ item: (id: UUID, file: URL, bpm: Int?)) {
@@ -774,7 +775,14 @@ final class AppModel {
         defaults.set(true, forKey: Keys.onboardingDone)
         showOnboarding = false
         if findCuesForExisting {
-            for job in jobs { findCues(for: nil, in: job) }
+            // One folder at a time, so a large library does not run dozens of analyses at once.
+            let ids = jobs.map(\.id)
+            Task {
+                for id in ids {
+                    guard let job = job(id: id) else { continue }
+                    await findCues(for: nil, in: job)?.value
+                }
+            }
         }
     }
 
@@ -859,10 +867,13 @@ final class AppModel {
             try FileManager.default.createDirectory(at: outputRoot, withIntermediateDirectories: true)
             try RekordboxSettings.connect(file: rekordboxSettingsFile, to: rekordboxXMLURL)
         } catch RekordboxSettings.Error.missingFile {
+            syncRekordbox(force: true)
             return .failed("rekordbox's settings file was not found. Open rekordbox once, quit it, and try again.")
         } catch RekordboxSettings.Error.missingKey {
+            syncRekordbox(force: true)
             return .failed("rekordbox's settings file does not look the way Setlist expects.")
         } catch {
+            syncRekordbox(force: true)
             return .failed(error.localizedDescription)
         }
         refreshRekordboxStatus()
@@ -873,9 +884,10 @@ final class AppModel {
     /// The write in progress, so writes happen in the order they were asked for.
     private var rekordboxWrite: Task<Void, Never>?
 
-    /// Rewrites the rekordbox file from the jobs as they are now, when rekordbox is connected.
-    func syncRekordbox() {
-        guard isRekordboxConnected else { return }
+    /// Rewrites the rekordbox file from the jobs as they are now, when rekordbox is connected (or with
+    /// `force`, so it can be picked by hand in rekordbox when connecting automatically failed).
+    func syncRekordbox(force: Bool = false) {
+        guard isRekordboxConnected || force else { return }
         let snapshot: [(name: String, songs: [(track: Track, file: URL)])] = jobs.map { job in
             (job.name, job.tracks.compactMap { track in
                 guard let file = file(of: track, in: job), file.lastPathComponent != MixState.keptFileName else { return nil }
@@ -910,9 +922,16 @@ final class AppModel {
         do {
             var loaded = try store.loadAll()
             for i in loaded.indices {
-                if runningTasks[loaded[i].id] != nil {
-                    // The copy in memory is newer than the file: it has live progress and any pending rename.
+                if runningTasks[loaded[i].id] != nil || findingCues.contains(loaded[i].id) {
+                    // The copy in memory is newer than the file: it has live progress (downloads, or cues found
+                    // so far) and any pending rename.
                     if let live = job(id: loaded[i].id) { loaded[i] = live }
+                } else if loaded[i].tracks.contains(where: { $0.activity == Self.findingCuesActivity }) {
+                    // Saved while its cues were being found, by a run the app did not live to finish.
+                    for t in loaded[i].tracks.indices where loaded[i].tracks[t].activity == Self.findingCuesActivity {
+                        loaded[i].tracks[t].activity = nil
+                    }
+                    try? store.save(loaded[i])
                 } else if loaded[i].hasActiveTracks {
                     // Still "in progress" on disk but nothing is running it: a quit or crash cut it off.
                     loaded[i] = loaded[i].markingInterrupted()
@@ -1024,7 +1043,10 @@ final class AppModel {
     }
 
     /// Running jobs keep writing to the folder they started in, so the folder cannot change under them.
-    var canChangeOutputFolder: Bool { !isWorking }
+    var canChangeOutputFolder: Bool { !isWorking && findingCues.isEmpty && !isMovingLibrary }
+
+    /// True while job folders are being moved to a new Setlist folder (slow across drives).
+    private(set) var isMovingLibrary = false
 
     /// Asks where the Setlist folder goes, then whether the folders already in it move along.
     func chooseOutputFolder() {
@@ -1060,21 +1082,39 @@ final class AppModel {
     func setLibraryRoot(_ picked: URL, moveExisting: Bool) {
         guard canChangeOutputFolder else { return }
         let newRoot = JobStore.libraryRoot(forPicked: picked)
-        do {
-            if moveExisting {
-                let result = try store.moveJobFolders(to: newRoot)
-                if !result.skipped.isEmpty {
-                    errorMessage = "These folders were left where they were, because the new place already has folders with the same names: \(result.skipped.joined(separator: ", "))."
-                }
-            } else {
+        guard moveExisting else {
+            do {
                 try FileManager.default.createDirectory(at: newRoot, withIntermediateDirectories: true)
+            } catch {
+                errorMessage = error.localizedDescription
+                return
             }
-        } catch {
-            // Some folders may have moved already; the new place is used either way, so nothing is lost from view twice.
-            errorMessage = "Not every folder could be moved: \(error.localizedDescription)"
+            outputRoot = newRoot
+            reloadJobs()
+            return
         }
-        outputRoot = newRoot
-        reloadJobs()
+        // Moving to another drive copies every file, so it runs in the background; downloads wait meanwhile.
+        isMovingLibrary = true
+        isWorking = true
+        let store = self.store
+        Task {
+            let outcome = await Task.detached(priority: .userInitiated) {
+                Result { try store.moveJobFolders(to: newRoot) }
+            }.value
+            switch outcome {
+            case let .success(result) where !result.skipped.isEmpty:
+                errorMessage = "These folders were left where they were, because the new place already has folders with the same names: \(result.skipped.joined(separator: ", "))."
+            case let .failure(error):
+                // Some folders may have moved already; the new place is used either way so they stay in view.
+                errorMessage = "Not every folder could be moved: \(error.localizedDescription)"
+            default:
+                break
+            }
+            outputRoot = newRoot
+            isMovingLibrary = false
+            isWorking = !runningTasks.isEmpty
+            reloadJobs()
+        }
     }
 
     func loadYtDlpVersion() async {

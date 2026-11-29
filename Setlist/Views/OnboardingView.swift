@@ -85,7 +85,13 @@ struct OnboardingView: View {
                 } else {
                     HStack {
                         Button("Connect…") { connecting = true }
-                        Button("Not Now") { index += 1 }
+                        Button("Not Now") {
+                            if isLast {
+                                model.finishOnboarding(findCuesForExisting: findCuesForExisting)
+                            } else {
+                                index += 1
+                            }
+                        }
                     }
                     Text("You can connect later in Settings.")
                         .font(.callout)

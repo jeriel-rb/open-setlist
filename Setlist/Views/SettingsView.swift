@@ -13,6 +13,10 @@ struct SettingsView: View {
                         Text(model.outputRoot.tildePath)
                             .lineLimit(1)
                             .truncationMode(.middle)
+                        if model.isMovingLibrary {
+                            ProgressView().controlSize(.small)
+                            Text("Moving folders…").foregroundStyle(.secondary)
+                        }
                         Button("Choose…") { model.chooseOutputFolder() }
                             .disabled(!model.canChangeOutputFolder)
                             .help(model.canChangeOutputFolder
