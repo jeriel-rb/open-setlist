@@ -34,12 +34,14 @@ struct SidebarView: View {
                     .contextMenu {
                         Button("Rename") { renamingID = job.id }
                         Button("Show in Finder") { model.revealInFinder(job) }
+                        Button("Find Hot Cues") { model.findCues(for: nil, in: job) }
+                            .disabled(model.isBusy(job) || job.canResumeMix)
                         if !model.isRunning(job), job.retryableCount > 0 {
                             Button("Retry \(job.retryableCount) Failed") { model.retry(job) }
                         }
                         Divider()
                         Button("Move to Trash…", role: .destructive) { jobToTrash = job }
-                            .disabled(model.isRunning(job))
+                            .disabled(model.isBusy(job))
                     }
                 }
             }
@@ -70,7 +72,7 @@ struct SidebarView: View {
             }
         }
         .onDeleteCommand {
-            if case let .job(id) = model.selection, let job = model.job(id: id), !model.isRunning(job) {
+            if case let .job(id) = model.selection, let job = model.job(id: id), !model.isBusy(job) {
                 jobToTrash = job
             }
         }

@@ -94,7 +94,7 @@ struct JobProgressView: View {
                     }
                     .help("Download the failed and cancelled tracks again.")
                 }
-                if !running, job.kind != .youtubeSet {
+                if !model.isBusy(job), job.kind != .youtubeSet {
                     Button {
                         model.addSongs(to: job)
                     } label: {
@@ -102,7 +102,7 @@ struct JobProgressView: View {
                     }
                     .help("Paste more links and download them into this folder.")
                 }
-                if !running, job.tracks.contains(where: { $0.status == .done }) {
+                if !model.isBusy(job), job.tracks.contains(where: { $0.status == .done }) {
                     Button {
                         renamingFiles = true
                     } label: {
@@ -167,6 +167,10 @@ struct JobProgressView: View {
                     }
                 }
                 .width(48)
+                TableColumn("Cues", value: \.cueCount) { track in
+                    CuesCell(track: track, findsCues: job.findsCues ?? false)
+                }
+                .width(52)
                 TableColumn("Match", value: \.confidence.rawValue) { track in
                     ConfidenceBadge(confidence: track.confidence, note: track.note)
                 }
@@ -194,6 +198,8 @@ struct JobProgressView: View {
                 }
                 if !files.isEmpty {
                     Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting(files) }
+                    Button("Find Hot Cues") { model.findCues(for: Set(chosen.map(\.id)), in: job) }
+                        .disabled(!model.canEditTracks(of: job))
                 }
                 if !chosen.isEmpty {
                     Divider()
@@ -419,6 +425,7 @@ struct MixStatusView: View {
 /// Values the table sorts by. Tracks that have no value yet sort after those that do.
 extension Track {
     var statusRank: String { status.rawValue }
+    var cueCount: Int { cues?.count ?? 0 }
     /// The site a song was downloaded from, by name. Empty when it is not known.
     var sourceLabel: String {
         guard let knownSource, let host = URL(string: knownSource)?.host?.lowercased() else { return "" }
@@ -458,5 +465,26 @@ enum CamelotColor {
         let digits = camelot.prefix { $0.isNumber }
         guard let n = Int(digits), (1...12).contains(n) else { return .gray }
         return Color(hue: Double(n - 1) / 12, saturation: 0.75, brightness: 0.9)
+    }
+}
+
+/// The Cues column: a spinner while cues are being found, then how many there are.
+private struct CuesCell: View {
+    let track: Track
+    /// Whether the job's downloads find cues, so a song being analysed shows a spinner here.
+    let findsCues: Bool
+
+    var body: some View {
+        if track.activity == AppModel.findingCuesActivity || (track.status == .analyzing && findsCues) {
+            ProgressView().controlSize(.mini)
+        } else if let cues = track.cues, !cues.isEmpty {
+            Label("\(cues.count)", systemImage: "diamond.fill")
+                .labelStyle(.titleAndIcon)
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .help(cues.sorted { $0.slot < $1.slot }
+                    .map { "\(CuePattern.letter($0.slot))  \($0.name)  \(JobStore.timestamp($0.seconds))" }
+                    .joined(separator: "\n"))
+        }
     }
 }

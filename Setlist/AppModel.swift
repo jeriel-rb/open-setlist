@@ -569,7 +569,7 @@ final class AppModel {
     /// has are left out. Returns false when nothing was started.
     @discardableResult
     func add(_ tracks: [Track], to job: Job) -> Bool {
-        guard !isRunning(job), let i = jobs.firstIndex(where: { $0.id == job.id }) else { return false }
+        guard !isBusy(job), let i = jobs.firstIndex(where: { $0.id == job.id }) else { return false }
         var (updated, added) = jobs[i].appending(tracks: tracks)
         guard added > 0 else {
             errorMessage = tracks.count == 1 ? "“\(job.name)” already has this song." : "“\(job.name)” already has all of these songs."
@@ -617,7 +617,7 @@ final class AppModel {
 
     /// Re-runs the failed and cancelled tracks of a job, and continues a mix that stopped before its end.
     func retry(_ job: Job) {
-        guard !isRunning(job), job.retryableCount > 0 || job.canResumeMix,
+        guard !isBusy(job), job.retryableCount > 0 || job.canResumeMix,
               let i = jobs.firstIndex(where: { $0.id == job.id }) else { return }
         var reset = job.resettingForRetry()
         reset.mix?.message = nil
@@ -665,6 +665,70 @@ final class AppModel {
         runningTasks[job.id] != nil
     }
 
+    /// Jobs whose hot cues are being found right now.
+    private(set) var findingCues: Set<UUID> = []
+
+    /// True while a job downloads or has its hot cues found: its files must not move or change meanwhile.
+    func isBusy(_ job: Job) -> Bool {
+        isRunning(job) || findingCues.contains(job.id)
+    }
+
+    static let findingCuesActivity = "Finding hot cues"
+
+    /// Finds hot cues again for the songs `ids` of `job` (every song when nil) that have a file, with the
+    /// pattern in Settings. Songs whose cues cannot be found get none.
+    func findCues(for ids: Set<Track.ID>?, in job: Job) {
+        guard let i = jobs.firstIndex(where: { $0.id == job.id }), canEditTracks(of: jobs[i]) else { return }
+        let current = jobs[i]
+        let work: [(id: UUID, file: URL, bpm: Int?)] = current.tracks.compactMap { track in
+            guard ids?.contains(track.id) ?? true, let file = file(of: track, in: current) else { return nil }
+            return (track.id, file, track.bpm)
+        }
+        guard !work.isEmpty else { return }
+        let jobID = job.id
+        findingCues.insert(jobID)
+        for item in work { updateTrack(item.id, in: jobID) { $0.activity = Self.findingCuesActivity } }
+        let pattern = cuePattern
+        let workers = DownloadOptions.recommendedConcurrency()
+        Task {
+            await withTaskGroup(of: (UUID, [HotCue], Double?).self) { group in
+                var next = 0
+                func start(_ item: (id: UUID, file: URL, bpm: Int?)) {
+                    group.addTask(priority: .utility) {
+                        let cues = (try? CueDetector().detect(file: item.file, pattern: pattern, bpmHint: item.bpm)) ?? []
+                        return (item.id, cues, AudioLoader.duration(of: item.file))
+                    }
+                }
+                while next < min(workers, work.count) { start(work[next]); next += 1 }
+                while let (id, cues, duration) = await group.next() {
+                    updateTrack(id, in: jobID) {
+                        $0.cues = cues
+                        if let duration { $0.duration = duration }
+                        $0.activity = nil
+                    }
+                    if next < work.count { start(work[next]); next += 1 }
+                }
+            }
+            findingCues.remove(jobID)
+            if var finished = self.job(id: jobID) {
+                // A rename made meanwhile only changed the name; move the folder now that nothing reads it.
+                try? store.syncDirectory(&finished)
+                try? store.save(finished)
+                replace(finished)
+            }
+            syncRekordbox()
+        }
+    }
+
+    private func updateTrack(_ id: Track.ID, in jobID: UUID, _ change: (inout Track) -> Void) {
+        guard let j = jobs.firstIndex(where: { $0.id == jobID }),
+              let t = jobs[j].tracks.firstIndex(where: { $0.id == id }) else { return }
+        change(&jobs[j].tracks[t])
+    }
+
+    /// Rewrites the rekordbox file; filled in with the rekordbox connection.
+    func syncRekordbox() {}
+
     // MARK: History and files
 
     func reloadJobs() {
@@ -693,7 +757,7 @@ final class AppModel {
         guard let i = jobs.firstIndex(where: { $0.id == job.id }) else { return }
         var updated = jobs[i]
         do {
-            try store.rename(&updated, to: newName, moveFolder: !isRunning(updated))
+            try store.rename(&updated, to: newName, moveFolder: !isBusy(updated))
             jobs[i] = updated
         } catch {
             errorMessage = error.localizedDescription
@@ -702,7 +766,7 @@ final class AppModel {
 
     /// Renames the files a job has already downloaded to a new format, for that job only.
     func renameFiles(of job: Job, to format: FileNameFormat) {
-        guard !isRunning(job), let i = jobs.firstIndex(where: { $0.id == job.id }) else { return }
+        guard !isBusy(job), let i = jobs.firstIndex(where: { $0.id == job.id }) else { return }
         var updated = jobs[i]
         do {
             try store.renameFiles(of: &updated, to: format)
@@ -717,7 +781,7 @@ final class AppModel {
     /// True when single songs of `job` can be renamed or deleted: nothing is running, and it is not a mix
     /// still to be continued, whose list is made again from what Shazam heard and would undo the change.
     func canEditTracks(of job: Job) -> Bool {
-        !isRunning(job) && !job.canResumeMix
+        !isBusy(job) && !job.canResumeMix
     }
 
     /// Gives one song a new name and renames its file to match.
@@ -748,7 +812,7 @@ final class AppModel {
 
     /// Moves a finished job's folder, downloads included, to the Trash and drops it from history.
     func moveToTrash(_ job: Job) {
-        guard !isRunning(job) else { return }
+        guard !isBusy(job) else { return }
         do {
             if let dir = directory(of: job), FileManager.default.fileExists(atPath: dir.path) {
                 try FileManager.default.trashItem(at: dir, resultingItemURL: nil)
