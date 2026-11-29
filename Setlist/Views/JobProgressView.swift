@@ -6,6 +6,8 @@ struct JobProgressView: View {
     @Environment(Player.self) private var player
     let job: Job
     @State private var selectedTracks = Set<TrackRow.ID>()
+    /// Songs whose stems and copies are folded away.
+    @State private var collapsed = Set<UUID>()
     /// The song being renamed from the right-click menu, and the name being typed for it.
     @State private var renaming: Track?
     @State private var newTrackName = ""
@@ -176,7 +178,12 @@ struct JobProgressView: View {
             } rows: {
                 ForEach(rows) { row in
                     if let children = row.children {
-                        DisclosureTableRow(row) { ForEach(children) { TableRow($0) } }
+                        // Stems and copies start open; a closed song stays closed until it is opened again.
+                        DisclosureTableRow(row, isExpanded: Binding(
+                            get: { !collapsed.contains(row.id) },
+                            set: { open in if open { collapsed.remove(row.id) } else { collapsed.insert(row.id) } })) {
+                            ForEach(children) { TableRow($0) }
+                        }
                     } else {
                         TableRow(row)
                     }

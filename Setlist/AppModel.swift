@@ -179,6 +179,8 @@ final class AppModel {
         reloadJobs()
         #if DEBUG
         if defaults.bool(forKey: "resetOnboarding") { defaults.removeObject(forKey: Keys.onboardingDone) }
+        // `-openJob <name>` opens that folder at launch, for pictures of the songs table.
+        if let name = defaults.string(forKey: "openJob"), let job = jobs.first(where: { $0.name == name }) { selection = .job(job.id) }
         #endif
         // A folder chosen in Settings is saved in the app's own defaults; a launch argument does not count.
         let savedRoot = Bundle.main.bundleIdentifier.flatMap { defaults.persistentDomain(forName: $0)?[Keys.outputRoot] }
