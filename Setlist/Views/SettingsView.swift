@@ -15,7 +15,9 @@ struct SettingsView: View {
                             .truncationMode(.middle)
                         Button("Choose…") { model.chooseOutputFolder() }
                             .disabled(!model.canChangeOutputFolder)
-                            .help(model.canChangeOutputFolder ? "" : "Wait for the running download to finish.")
+                            .help(model.canChangeOutputFolder
+                                  ? "Everything Setlist downloads goes in this folder. Picking another place makes a Setlist folder there and offers to move your folders."
+                                  : "Wait for the running download to finish.")
                     }
                 }
                 Picker("Audio quality", selection: $model.audioQuality) {

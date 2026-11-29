@@ -978,18 +978,55 @@ final class AppModel {
     /// Running jobs keep writing to the folder they started in, so the folder cannot change under them.
     var canChangeOutputFolder: Bool { !isWorking }
 
+    /// Asks where the Setlist folder goes, then whether the folders already in it move along.
     func chooseOutputFolder() {
         guard canChangeOutputFolder else { return }
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.canCreateDirectories = true
-        panel.directoryURL = outputRoot
+        panel.directoryURL = outputRoot.deletingLastPathComponent()
         panel.prompt = "Use Folder"
-        if panel.runModal() == .OK, let url = panel.url {
-            outputRoot = url
-            reloadJobs()
+        panel.message = "Choose where your Setlist folder goes. Picking Desktop makes Desktop/Setlist."
+        guard panel.runModal() == .OK, let picked = panel.url else { return }
+        let newRoot = JobStore.libraryRoot(forPicked: picked)
+        guard newRoot.standardizedFileURL != outputRoot.standardizedFileURL else { return }
+        var move = false
+        if !jobs.isEmpty {
+            let alert = NSAlert()
+            alert.messageText = jobs.count == 1 ? "Move your folder to the new place?" : "Move your \(jobs.count) folders to the new place?"
+            var info = "They go into \(newRoot.tildePath). Folders you leave behind stay where they are and no longer show here."
+            if isRekordboxConnected {
+                info += " Songs already imported into rekordbox will show as missing there (use Relocate), and rekordbox needs to be reconnected."
+            }
+            alert.informativeText = info
+            alert.addButton(withTitle: "Move")
+            alert.addButton(withTitle: "Leave Them")
+            move = alert.runModal() == .alertFirstButtonReturn
         }
+        setLibraryRoot(picked, moveExisting: move)
+    }
+
+    /// Makes `picked` (or a Setlist folder inside it) the Setlist folder, moving the job folders there when
+    /// asked. rekordbox stays pointed at the old library file until it is connected again.
+    func setLibraryRoot(_ picked: URL, moveExisting: Bool) {
+        guard canChangeOutputFolder else { return }
+        let newRoot = JobStore.libraryRoot(forPicked: picked)
+        do {
+            if moveExisting {
+                let result = try store.moveJobFolders(to: newRoot)
+                if !result.skipped.isEmpty {
+                    errorMessage = "These folders were left where they were, because the new place already has folders with the same names: \(result.skipped.joined(separator: ", "))."
+                }
+            } else {
+                try FileManager.default.createDirectory(at: newRoot, withIntermediateDirectories: true)
+            }
+        } catch {
+            // Some folders may have moved already; the new place is used either way, so nothing is lost from view twice.
+            errorMessage = "Not every folder could be moved: \(error.localizedDescription)"
+        }
+        outputRoot = newRoot
+        reloadJobs()
     }
 
     func loadYtDlpVersion() async {
