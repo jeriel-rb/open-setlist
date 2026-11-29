@@ -5,9 +5,40 @@ struct SettingsView: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
+        TabView {
+            GeneralSettings()
+                .tabItem { Label("General", systemImage: "gearshape") }
+            FileNameTab()
+                .tabItem { Label("File Names", systemImage: "character.cursor.ibeam") }
+            SettingsTab { HotCueSettingsSection() }
+                .tabItem { Label("Hot Cues", systemImage: "diamond.fill") }
+            SettingsTab { RekordboxSettingsSection() }
+                .tabItem { Label("rekordbox", systemImage: "arrow.up.forward.app") }
+            AdvancedSettings()
+                .tabItem { Label("Advanced", systemImage: "wrench.and.screwdriver") }
+        }
+        .frame(width: 520)
+    }
+}
+
+/// One tab of Settings: a grouped form sized to its content.
+private struct SettingsTab<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        Form { content }
+            .formStyle(.grouped)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+private struct GeneralSettings: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
         @Bindable var model = model
-        Form {
-            Section("Output") {
+        SettingsTab {
+            Section("Setlist folder") {
                 LabeledContent("Folder") {
                     HStack {
                         Text(model.outputRoot.tildePath)
@@ -24,26 +55,42 @@ struct SettingsView: View {
                                   : "Wait for the running download to finish.")
                     }
                 }
+            }
+            Section("Downloads") {
                 Picker("Audio quality", selection: $model.audioQuality) {
                     Text("Best available").tag("0")
                     Text("192 kbps").tag("192K")
                     Text("128 kbps").tag("128K")
                 }
-                Toggle(isOn: $model.keepOriginalMix) {
-                    Text("Keep the full mix after identifying it")
-                    Text("YouTube Set only. The whole mix is downloaded so Shazam can listen to it, then deleted. Turn this on to keep it in the job folder as one long file, “original mix.wav”.")
-                }
             }
-            HotCueSettingsSection()
-            RekordboxSettingsSection()
-            FileNameSettings(format: $model.fileNameFormat, title: "File names",
-                             note: "Used for downloads you start from now on. To change files you already have, open the job and choose Rename Files.")
             Section("Appearance") {
                 Picker("Theme", selection: $model.appearance) {
                     ForEach(AppAppearance.allCases) { Text($0.label).tag($0) }
                 }
                 .pickerStyle(.segmented)
             }
+        }
+    }
+}
+
+private struct FileNameTab: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        @Bindable var model = model
+        SettingsTab {
+            FileNameSettings(format: $model.fileNameFormat, title: "File names",
+                             note: "Used for downloads you start from now on. To change files you already have, right-click the folder and choose Rename Files.")
+        }
+    }
+}
+
+private struct AdvancedSettings: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        @Bindable var model = model
+        SettingsTab {
             Section("Tools") {
                 LabeledContent {
                     HStack {
@@ -64,6 +111,12 @@ struct SettingsView: View {
                     }
                 }
             }
+            Section("YouTube Set") {
+                Toggle(isOn: $model.keepOriginalMix) {
+                    Text("Keep the full mix after identifying it")
+                    Text("The whole mix is downloaded so Shazam can listen to it, then deleted. Turn this on to keep it in the folder as one long file, “original mix.wav”.")
+                }
+            }
             Section("Welcome") {
                 LabeledContent {
                     Button("Show Welcome Again") { showWelcome() }
@@ -73,8 +126,6 @@ struct SettingsView: View {
                 }
             }
         }
-        .formStyle(.grouped)
-        .frame(width: 480)
         .task { await model.loadYtDlpVersion() }
     }
 

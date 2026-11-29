@@ -78,16 +78,21 @@ struct OnboardingView: View {
             case .welcome:
                 LoopingVideo(name: "welcome", stillAt: 6.5)
                 heading("Turn a tracklist into a folder of songs",
-                        "Paste a tracklist, links or a YouTube mix. Setlist finds every song and saves it as a numbered MP3, with its tempo, key and hot cues.")
+                        "Paste a tracklist, YouTube, SoundCloud or Spotify links, or one YouTube mix. Setlist finds every song and saves it as a numbered MP3, with its tempo, key and hot cues.")
 
             case .folder:
                 FolderStage(path: model.outputRoot.tildePath)
                 heading("Where should your music go?",
                         "Everything Setlist downloads goes in one folder, with a folder inside it for each download.")
-                HStack {
-                    Button("Choose Another Place…") { model.chooseOutputFolder() }
-                    Text("Picking Desktop makes Desktop/Setlist.").foregroundStyle(.secondary)
+                HStack(spacing: 6) {
+                    Text("Your music will be saved in")
+                    Button(model.outputRoot.tildePath) { model.chooseOutputFolder() }
+                        .buttonStyle(.link)
+                        .font(.body.weight(.semibold))
+                        .help("Choose another place. Picking Desktop makes Desktop/Setlist.")
+                    Text("· click to change").foregroundStyle(.secondary)
                 }
+                .font(.title3)
                 .padding(.top, 14)
 
             case .hotCues:
@@ -132,7 +137,7 @@ struct OnboardingView: View {
 
             case .ready:
                 ReadyStage()
-                heading("You're all set", "Pick a tab in the sidebar to start. You can see this again from Help → Show Welcome Again.")
+                heading("You're all set", "Pick a tab in the sidebar to start. You can see this again from Settings → Advanced.")
             }
         }
         .padding(.horizontal, 28)
@@ -214,8 +219,8 @@ private struct ReadyStage: View {
     @State private var appeared = false
     private let tabs: [(String, String, String)] = [
         ("text.alignleft", "Text", "Paste a tracklist"),
-        ("link", "Link", "Paste YouTube, SoundCloud or Spotify links"),
-        ("play.rectangle", "YouTube Set", "Paste one mix and Setlist names its songs"),
+        ("link", "Link", "Paste YouTube, SoundCloud or Spotify links, or a whole playlist"),
+        ("play.rectangle", "YouTube Set", "Paste one YouTube mix and Setlist names its songs"),
     ]
 
     var body: some View {

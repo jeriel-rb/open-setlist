@@ -51,6 +51,7 @@
   .refresh svg { width: 26px; height: 26px; stroke: var(--ink); fill: none; stroke-width: 2.4; stroke-linecap: round; position: relative; }
   .node { height: 52px; display: flex; align-items: center; gap: 14px; padding-left: 30px; font-size: 23px; color: var(--ink); position: relative; }
   .node.sub { padding-left: 64px; }
+  .node.sub2 { padding-left: 100px; }
   .node .sel { position: absolute; inset: 0; background: var(--select); opacity: 0; }
   .node span, .node svg { position: relative; }
   .node svg { width: 24px; height: 24px; stroke: var(--muted); fill: none; stroke-width: 2; }
@@ -87,18 +88,24 @@
       <div class="titlebar"><div class="dots"><i></i><i></i><i></i></div><div class="wintitle">rekordbox</div></div>
 
       <div class="rail">
-        <div class="icon" style="top:24px"><div class="on"></div>
-          <svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 9h8M8 13h8M8 17h5"/></svg></div>
-        <div class="icon" style="top:88px"><div class="on"></div>
-          <svg viewBox="0 0 24 24"><path d="M5 7h14M5 12h14M5 17h9"/></svg></div>
-        <div class="icon" style="top:152px"><div class="on"></div>
-          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.5"/></svg></div>
-        <div class="icon" id="xmlIcon" style="top:216px"><div class="on" id="xmlOn"></div>
+        <div class="icon" style="top:20px"><div class="on"></div>
+          <svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2"/><path d="M8 9h8M8 13h8"/></svg></div>
+        <div class="icon" style="top:76px"><div class="on"></div>
+          <svg viewBox="0 0 24 24"><path d="M6 6l12 12M6 18L18 6"/><circle cx="6" cy="6" r="2"/><circle cx="18" cy="18" r="2"/></svg></div>
+        <div class="icon" style="top:132px"><div class="on"></div>
+          <svg viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></svg></div>
+        <div class="icon" id="xmlIcon" style="top:188px"><div class="on" id="xmlOn"></div>
           <svg viewBox="0 0 24 24"><path d="M9 7l-5 5 5 5M15 7l5 5-5 5"/></svg></div>
-        <div class="icon" style="top:280px"><div class="on"></div>
-          <svg viewBox="0 0 24 24"><rect x="5" y="4" width="14" height="16" rx="2"/><path d="M9 8h6"/></svg></div>
-        <div class="icon" style="top:344px"><div class="on"></div>
-          <svg viewBox="0 0 24 24"><path d="M12 5v7l4 2"/><circle cx="12" cy="12" r="8"/></svg></div>
+        <div class="icon" style="top:244px"><div class="on"></div>
+          <svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2"/><path d="M4 11h16"/></svg></div>
+        <div class="icon" style="top:300px"><div class="on"></div>
+          <svg viewBox="0 0 24 24"><rect x="6" y="4" width="12" height="16" rx="2"/><path d="M10 8h4"/></svg></div>
+        <div class="icon" style="top:356px"><div class="on"></div>
+          <svg viewBox="0 0 24 24"><path d="M5 14a7 7 0 0 1 14 0v5H5z"/><path d="M9 19v-3M15 19v-3"/></svg></div>
+        <div class="icon" style="top:412px"><div class="on"></div>
+          <svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 3-6.2"/><path d="M4 4v5h5"/></svg></div>
+        <div class="icon" style="top:468px"><div class="on"></div>
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg></div>
       </div>
 
       <div class="tree">
@@ -110,15 +117,16 @@
           <div class="node muted"><span>Artist</span></div>
         </div>
         <div class="layer" id="xmlTree" style="opacity:0">
-          <div class="treehead"><span>rekordbox xml</span>
+          <div class="treehead"><span><span style="color:var(--muted);margin-right:10px">▾</span>rekordbox xml</span>
             <div class="refresh" id="refresh"><div class="on" id="refreshOn"></div>
               <svg id="refreshIcon" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.6-5.9"/><path d="M20 4v5h-5"/></svg></div>
           </div>
-          <div class="node"><svg viewBox="0 0 24 24"><path d="M4 7h7l2 2h7v9H4z"/></svg><span>Playlists</span></div>
-          <div class="node sub"><span>2010's HipHop Era Hits</span></div>
-          <div class="node sub"><span>Club</span></div>
-          <div class="node sub"><span>Miami Bass · Jersey Club</span></div>
-          <div class="node sub new" id="newRow" style="opacity:0"><div class="sel" id="newSel"></div><span>Dance Party</span><span class="badge" id="badge">New</span></div>
+          <div class="node sub"><svg viewBox="0 0 24 24"><path d="M9 18V6l10-2v12"/><circle cx="6" cy="18" r="3"/><circle cx="16" cy="16" r="3"/></svg><span>All Tracks</span></div>
+          <div class="node sub"><span style="color:var(--muted);margin-right:4px">▾</span><svg viewBox="0 0 24 24"><path d="M4 7h7l2 2h7v9H4z"/></svg><span>Playlists</span></div>
+          <div class="node sub2"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2"/><path d="M8 9h8M8 13h8"/></svg><span>2010's HipHop Era Hits</span></div>
+          <div class="node sub2"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2"/><path d="M8 9h8M8 13h8"/></svg><span>Club</span></div>
+          <div class="node sub2"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2"/><path d="M8 9h8M8 13h8"/></svg><span>Miami Bass · Jersey Club</span></div>
+          <div class="node sub2 new" id="newRow" style="opacity:0"><div class="sel" id="newSel"></div><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2"/><path d="M8 9h8M8 13h8"/></svg><span>Dance Party</span><span class="badge" id="badge">New</span></div>
         </div>
       </div>
 
@@ -129,7 +137,7 @@
         <div id="rows"></div>
       </div>
 
-      <div class="menu" id="menu" style="left:380px; top:540px; opacity:0">
+      <div class="menu" id="menu" style="left:400px; top:590px; opacity:0">
         <div class="item" id="itemImport"><div class="hl" id="itemImportHl"></div><span>Import Playlist</span></div>
         <div class="item"><div class="hl"></div><span>Import To Collection</span></div>
       </div>
@@ -167,8 +175,8 @@
     rest: { x: 1250, y: 620 },
     xml: { x: WIN.x + 42, y: WIN.y + 52 + 240 },
     refresh: { x: WIN.x + 84 + 470 - 44, y: WIN.y + 52 + 44 },
-    newRow: { x: WIN.x + 84 + 200, y: WIN.y + 52 + 22 + 58 + 52 * 4 + 26 },
-    importItem: { x: WIN.x + 380 + 120, y: WIN.y + 540 + 8 + 24 },
+    newRow: { x: WIN.x + 84 + 220, y: WIN.y + 52 + 22 + 58 + 52 * 5 + 26 },
+    importItem: { x: WIN.x + 400 + 120, y: WIN.y + 590 + 8 + 24 },
   };
   const tl = gsap.timeline({ paused: true });
   const move = (to, at, dur = 0.8) => tl.to("#cursor", { x: to.x, y: to.y, duration: dur, ease: "power3.inOut" }, at);
