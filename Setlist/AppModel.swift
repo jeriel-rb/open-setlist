@@ -735,6 +735,49 @@ final class AppModel {
         change(&jobs[j].tracks[t])
     }
 
+    // MARK: Renames while rekordbox is connected
+
+    /// A rename that moves files, waiting for a yes because rekordbox finds songs by where their files are.
+    enum PendingRename {
+        case job(Job, String)
+        case files(Job, FileNameFormat)
+        case track(Track, Job, String)
+    }
+
+    private(set) var pendingRename: PendingRename?
+
+    /// Renames right away, or, while rekordbox is connected, after the person confirms.
+    func requestRename(_ rename: PendingRename) {
+        if case let .job(job, name) = rename {
+            let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, trimmed != job.name else { return }
+        }
+        guard isRekordboxConnected else { return perform(rename) }
+        // Asked once the sheet or alert the rename came from has closed, so the two do not collide.
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(300))
+            self.pendingRename = rename
+        }
+    }
+
+    func confirmPendingRename() {
+        guard let rename = pendingRename else { return }
+        pendingRename = nil
+        perform(rename)
+    }
+
+    func cancelPendingRename() {
+        pendingRename = nil
+    }
+
+    private func perform(_ rename: PendingRename) {
+        switch rename {
+        case let .job(job, name): self.rename(job, to: name)
+        case let .files(job, format): renameFiles(of: job, to: format)
+        case let .track(track, job, name): self.rename(track, in: job, to: name)
+        }
+    }
+
     // MARK: rekordbox
 
     /// The rekordbox library file Setlist keeps: every folder as a playlist, with hot cues.

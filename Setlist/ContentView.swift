@@ -37,6 +37,15 @@ struct ContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             model.reloadJobs()
         }
+        .confirmationDialog("Rename while rekordbox is connected?", isPresented: Binding(
+            get: { model.pendingRename != nil },
+            set: { if !$0 { model.cancelPendingRename() } }
+        ), titleVisibility: .visible) {
+            Button("Rename") { model.confirmPendingRename() }
+            Button("Cancel", role: .cancel) { model.cancelPendingRename() }
+        } message: {
+            Text("Songs from this folder that you already imported into rekordbox will show as missing there. Use rekordbox's Relocate to find them.")
+        }
         .alert("Something went wrong", isPresented: Binding(
             get: { model.errorMessage != nil },
             set: { if !$0 { model.errorMessage = nil } }

@@ -266,7 +266,7 @@ struct JobProgressView: View {
         }
         .alert("Rename Song", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }), presenting: renaming) { track in
             TextField("Artist - Title", text: $newTrackName)
-            Button("Rename") { model.rename(track, in: job, to: newTrackName) }
+            Button("Rename") { model.requestRename(.track(track, job, newTrackName)) }
             Button("Cancel", role: .cancel) {}
         } message: { _ in
             Text("Write it as Artist - Title. The file is renamed to match.")
@@ -309,7 +309,7 @@ struct JobProgressView: View {
     /// Saves the typed title. An empty one is not a name, so the old one comes back.
     private func commitTitle() {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmed.isEmpty, trimmed != job.name { model.rename(job, to: trimmed) }
+        if !trimmed.isEmpty, trimmed != job.name { model.requestRename(.job(job, trimmed)) }
         // The store may have adjusted the name, or refused it.
         title = model.job(id: job.id)?.name ?? job.name
     }
@@ -344,7 +344,7 @@ struct RenameFilesSheet: View {
                 Button("Cancel", role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
                 Button(fileCount == 1 ? "Rename 1 File" : "Rename \(fileCount) Files") {
-                    model.renameFiles(of: job, to: format)
+                    model.requestRename(.files(job, format))
                     dismiss()
                 }
                 .keyboardShortcut(.defaultAction)

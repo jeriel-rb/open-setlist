@@ -27,7 +27,7 @@ struct SidebarView: View {
                 }
                 ForEach(model.jobs) { job in
                     HistoryRow(job: job, isRenaming: renamingID == job.id) { newName in
-                        if let newName { model.rename(job, to: newName) }
+                        if let newName { model.requestRename(.job(job, newName)) }
                         renamingID = nil
                     }
                     .tag(SidebarItem.job(job.id))
