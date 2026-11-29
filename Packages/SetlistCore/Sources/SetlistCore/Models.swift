@@ -72,6 +72,8 @@ public struct Track: Codable, Equatable, Identifiable, Sendable {
     public var cues: [HotCue]?
     /// Length of the downloaded file in seconds.
     public var duration: Double?
+    /// Files made from this song: stems and key-changed copies. nil when none were ever made.
+    public var derived: [DerivedFile]?
 
     public init(index: Int, query: String, start: Double? = nil, confidence: Confidence = .high) {
         self.id = UUID()
@@ -199,6 +201,16 @@ public extension Job {
             copy.tracks[i].status = .cancelled
             copy.tracks[i].activity = nil
             copy.tracks[i].note = Self.interruptedNote
+        }
+        // Stems or key changes that were being made when the app quit never finished.
+        for i in copy.tracks.indices {
+            guard var derived = copy.tracks[i].derived else { continue }
+            for d in derived.indices where derived[d].status == .working {
+                derived[d].status = .failed
+                derived[d].note = Self.interruptedNote
+            }
+            copy.tracks[i].derived = derived
+            copy.tracks[i].activity = nil
         }
         return copy
     }
