@@ -111,6 +111,9 @@ struct DownloadBar: View {
                     .foregroundStyle(.orange)
                     .help("Lines marked with a warning in the list are not downloaded. Hover over the mark to see why.")
             }
+            Toggle("Hot cues", isOn: Bindable(model).hotCuesForNextDownload)
+                .toggleStyle(.checkbox)
+                .help("Find hot cues for these songs. The default is in Settings.")
             Button(buttonTitle, action: action)
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.return, modifiers: .command)

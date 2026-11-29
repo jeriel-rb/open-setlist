@@ -28,6 +28,7 @@ struct SettingsView: View {
                     Text("YouTube Set only. The whole mix is downloaded so Shazam can listen to it, then deleted. Turn this on to keep it in the job folder as one long file, “original mix.wav”.")
                 }
             }
+            HotCueSettingsSection()
             FileNameSettings(format: $model.fileNameFormat, title: "File names",
                              note: "Used for downloads you start from now on. To change files you already have, open the job and choose Rename Files.")
             Section("Appearance") {

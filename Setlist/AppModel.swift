@@ -89,6 +89,19 @@ final class AppModel {
     var fileNameFormat: FileNameFormat {
         didSet { defaults.set(try? JSONEncoder().encode(fileNameFormat), forKey: Keys.fileNameFormat) }
     }
+    /// What pads A–H mark in songs downloaded from now on.
+    var cuePattern: CuePattern {
+        didSet { defaults.set(try? JSONEncoder().encode(cuePattern), forKey: Keys.cuePattern) }
+    }
+    /// Whether the download bar's Hot cues box starts ticked.
+    var hotCuesByDefault: Bool {
+        didSet {
+            defaults.set(hotCuesByDefault, forKey: Keys.hotCuesByDefault)
+            hotCuesForNextDownload = hotCuesByDefault
+        }
+    }
+    /// The download bar's Hot cues box: applies to the next download only, then goes back to the default.
+    var hotCuesForNextDownload: Bool
     var appearance: AppAppearance {
         didSet {
             defaults.set(appearance.rawValue, forKey: Keys.appearance)
@@ -110,6 +123,8 @@ final class AppModel {
         static let keepOriginalMix = "keepOriginalMix"
         static let appearance = "appearance"
         static let fileNameFormat = "fileNameFormat"
+        static let cuePattern = "cuePattern"
+        static let hotCuesByDefault = "hotCuesByDefault"
     }
 
     /// yt-dlp is killed if it prints nothing for this long, so one dead connection cannot hang a job.
@@ -129,6 +144,11 @@ final class AppModel {
         self.appearance = defaults.string(forKey: Keys.appearance).flatMap(AppAppearance.init) ?? .system
         self.fileNameFormat = defaults.data(forKey: Keys.fileNameFormat)
             .flatMap { try? JSONDecoder().decode(FileNameFormat.self, from: $0) } ?? .preferred
+        self.cuePattern = defaults.data(forKey: Keys.cuePattern)
+            .flatMap { try? JSONDecoder().decode(CuePattern.self, from: $0) } ?? .standard
+        let hotCues = defaults.object(forKey: Keys.hotCuesByDefault) as? Bool ?? true
+        self.hotCuesByDefault = hotCues
+        self.hotCuesForNextDownload = hotCues
         try? FileManager.default.removeItem(at: Self.legacyWorkRoot)
         reloadJobs()
     }
@@ -150,7 +170,7 @@ final class AppModel {
         options.fileNameFormat = job.fileNameFormat ?? .standard
         let findsCues = job.findsCues ?? false
         options.findsCues = findsCues
-        let pattern = CuePattern.standard
+        let pattern = cuePattern
         let ffmpeg = FFmpeg(runner: runner, locator: locator)
         return Downloader(runner: runner, locator: locator, options: options) { url in
             // CPU-heavy, so keep it off the cooperative pool's main lanes.
@@ -519,7 +539,7 @@ final class AppModel {
         var job = job
         // Fixed at the start, so changing Settings mid-download cannot give one folder two naming styles.
         if job.fileNameFormat == nil { job.fileNameFormat = fileNameFormat }
-        if job.findsCues == nil { job.findsCues = true }
+        if job.findsCues == nil { job.findsCues = hotCuesForNextDownload }
         do {
             _ = try store.directory(for: &job)
             try store.save(job)
@@ -529,6 +549,7 @@ final class AppModel {
         }
         jobs.insert(job, at: 0)
         selection = .job(job.id)
+        hotCuesForNextDownload = hotCuesByDefault
         resume(job)
         return job
     }
@@ -549,11 +570,13 @@ final class AppModel {
     @discardableResult
     func add(_ tracks: [Track], to job: Job) -> Bool {
         guard !isRunning(job), let i = jobs.firstIndex(where: { $0.id == job.id }) else { return false }
-        let (updated, added) = jobs[i].appending(tracks: tracks)
+        var (updated, added) = jobs[i].appending(tracks: tracks)
         guard added > 0 else {
             errorMessage = tracks.count == 1 ? "“\(job.name)” already has this song." : "“\(job.name)” already has all of these songs."
             return false
         }
+        // The download bar's Hot cues box applies to the songs being added (and to later retries).
+        updated.findsCues = hotCuesForNextDownload
         do {
             try store.save(updated)
         } catch {
@@ -562,6 +585,7 @@ final class AppModel {
         }
         jobs[i] = updated
         selection = .job(job.id)
+        hotCuesForNextDownload = hotCuesByDefault
         resume(updated)
         return true
     }
