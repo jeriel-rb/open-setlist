@@ -22,7 +22,7 @@ public struct CueDetector: Sendable {
         var hint = Double(bpmHint ?? 0)
         if hint <= 0, samples.count > Int(rate * 2) { hint = Double(AudioAnalyzer.estimateTempo(samples)) }
         guard hint > 0, let grid = BeatGrid.estimate(samples: samples, sampleRate: rate, bpmHint: hint) else { return [] }
-        let bass = BeatGrid.bassLevels(samples: samples, sampleRate: rate, grid: grid)
+        let bass = BeatGrid.bassLevels(low: BeatGrid.lowPass(samples, sampleRate: rate), sampleRate: rate, grid: grid)
         guard bass.count >= Self.minimumBars else { return [] }
         return pattern.cues(for: TrackSections.detect(bass: bass), grid: grid, barCount: bass.count)
     }

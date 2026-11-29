@@ -82,7 +82,10 @@ public struct BeatGrid: Equatable, Sendable {
         guard best.score > 0, median == 0 || best.score / median >= minimumBeatStrength else { return nil }
         let coarse = best
         best.score = -.infinity
-        for tempo in stride(from: coarse.bpm - 0.06, through: coarse.bpm + 0.06, by: 0.005) {
+        // A 0.005 BPM error drifts about 10 ms by the end of a 4-minute song; longer songs get a finer step.
+        let seconds = Double(samples.count) / sampleRate
+        let fineStep = 0.005 * min(1, 240 / max(seconds, 1))
+        for tempo in stride(from: coarse.bpm - 0.06, through: coarse.bpm + 0.06, by: fineStep) {
             for phase in stride(from: coarse.phase - 0.006, through: coarse.phase + 0.006, by: 0.0005) where phase >= 0 {
                 let s = score(onsets, bpm: tempo, phase: phase)
                 if s > best.score { best = (s, tempo, phase) }
@@ -146,9 +149,14 @@ public struct BeatGrid: Equatable, Sendable {
 
     /// Mean bass level in dB of each full bar from the first beat, floored at −100 dB.
     static func bassLevels(samples: [Float], sampleRate: Double, grid: BeatGrid) -> [Float] {
-        let bass = frameRMS(lowPass(samples, sampleRate: sampleRate), sampleRate: sampleRate)
+        bassLevels(low: lowPass(samples, sampleRate: sampleRate), sampleRate: sampleRate, grid: grid)
+    }
+
+    /// The same from a signal already low-passed with `lowPass`, so one pass serves both the grid and the levels.
+    static func bassLevels(low: [Float], sampleRate: Double, grid: BeatGrid) -> [Float] {
+        let bass = frameRMS(low, sampleRate: sampleRate)
         let fps = 1 / hopSeconds
-        let duration = Double(samples.count) / sampleRate
+        let duration = Double(low.count) / sampleRate
         var levels: [Float] = []
         var bar = 0
         while grid.time(ofBar: bar + 1) <= duration {
