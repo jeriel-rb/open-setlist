@@ -293,6 +293,18 @@ public extension JobStore {
                 }
                 try FileManager.default.moveItem(at: from, to: to)
                 job.tracks[i].outputPath = to.path
+                // Stems and key copies carry the song's name, so they follow it.
+                if var derived = job.tracks[i].derived {
+                    for d in derived.indices {
+                        let old = dir.appendingPathComponent(derived[d].fileName)
+                        let new = job.tracks[i].derivedFileName(for: derived[d].kind)
+                        if FileManager.default.fileExists(atPath: old.path), old.lastPathComponent != new {
+                            try? FileManager.default.moveItem(at: old, to: dir.appendingPathComponent(new))
+                        }
+                        derived[d].fileName = new
+                    }
+                    job.tracks[i].derived = derived
+                }
             }
         }
         if TrackParser.isURL(job.tracks[i].query) {
@@ -309,17 +321,41 @@ public extension JobStore {
     func deleteTrack(_ id: Track.ID, from job: inout Job, discard: ((URL) throws -> Void)? = nil) throws {
         guard let i = job.tracks.firstIndex(where: { $0.id == id }) else { return }
         let dir = try directory(for: &job)
-        if let file = file(of: job.tracks[i], in: dir) {
-            if let discard {
-                try discard(file)
-            } else {
-                try FileManager.default.trashItem(at: file, resultingItemURL: nil)
-            }
+        var files: [URL] = []
+        if let file = file(of: job.tracks[i], in: dir) { files.append(file) }
+        for d in job.tracks[i].derived ?? [] {
+            let url = dir.appendingPathComponent(d.fileName)
+            if FileManager.default.fileExists(atPath: url.path) { files.append(url) }
         }
+        for file in files { try discardFile(file, discard) }
         job.tracks.remove(at: i)
         try save(job)
         try? writeTracklist(job)
         try? writeFailed(job)
+    }
+
+    /// Takes one stem or key copy out of its song and trashes its file (or hands it to `discard`).
+    func deleteDerived(_ id: DerivedFile.ID, from job: inout Job, discard: ((URL) throws -> Void)? = nil) throws {
+        for t in job.tracks.indices {
+            guard let d = job.tracks[t].derived?.firstIndex(where: { $0.id == id }) else { continue }
+            let dir = try directory(for: &job)
+            let url = dir.appendingPathComponent(job.tracks[t].derived![d].fileName)
+            if FileManager.default.fileExists(atPath: url.path) { try discardFile(url, discard) }
+            job.tracks[t].derived!.remove(at: d)
+            try save(job)
+            return
+        }
+    }
+
+    private func discardFile(_ file: URL, _ discard: ((URL) throws -> Void)?) throws {
+        if let discard { try discard(file) } else { try FileManager.default.trashItem(at: file, resultingItemURL: nil) }
+    }
+
+    /// Where a song's stem or key copy is, when the file exists.
+    public func file(of derived: DerivedFile, in job: inout Job) -> URL? {
+        guard let dir = try? directory(for: &job) else { return nil }
+        let url = dir.appendingPathComponent(derived.fileName)
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 
     /// Dates the job's files in list order, one second apart from when the job was made, so sorting the
