@@ -3,44 +3,52 @@ import Foundation
 import Observation
 import SetlistCore
 
-/// Plays a mix: one stem per lane, each stretched to the master's tempo, shifted to its key and started so
-/// its first beat lands on the master's. The same graph renders the export.
+/// Plays a mix: every clip is a piece of a stem, stretched to the master's tempo, shifted to its key and
+/// placed on the master's bar grid. The same graph renders the export.
 @MainActor
 @Observable
 final class MixEngine {
-    /// What one lane plays and how.
-    struct LaneSetup: Equatable {
+    /// One clip, ready to schedule.
+    struct ClipSetup: Equatable {
         let kind: StemKind
+        let clip: MixClip
         let file: URL
         let rate: Double
         let semitones: Int
-        /// Timeline second the file starts at; negative starts the file partway in.
-        let start: Double
+        /// The lane's volume and mute.
         let gain: Double
         let muted: Bool
+        /// The lane's fine nudge, in timeline seconds.
+        let offset: Double
+    }
+
+    /// Everything the engine needs to place clips in time.
+    struct Grid: Equatable {
+        let barLength: Double
+        let masterFirstBeat: Double
+        let duration: Double
     }
 
     private(set) var isPlaying = false
     private(set) var currentTime: Double = 0
-    /// The master's length: where the timeline ends.
     private(set) var duration: Double = 0
 
     private var engine = AVAudioEngine()
-    private var lanes: [(setup: LaneSetup, player: AVAudioPlayerNode, pitch: AVAudioUnitTimePitch, file: AVAudioFile)] = []
-    private var setups: [LaneSetup] = []
+    private var clips: [(setup: ClipSetup, player: AVAudioPlayerNode, file: AVAudioFile)] = []
+    private var grid = Grid(barLength: 2, masterFirstBeat: 0, duration: 0)
     private var playbackStart: (hostTime: UInt64, timeline: Double)?
     private var ticker: Timer?
 
     // MARK: Loading
 
-    /// Builds the graph for these lanes. Playback stops.
-    func load(_ newSetups: [LaneSetup], duration: Double) {
+    /// Builds the graph for these clips. Playback stops.
+    func load(_ setups: [ClipSetup], grid: Grid) {
         stop()
-        setups = newSetups
-        self.duration = duration
+        self.grid = grid
+        duration = grid.duration
         engine = AVAudioEngine()
-        lanes = []
-        for setup in newSetups {
+        clips = []
+        for setup in setups {
             guard let file = try? AVAudioFile(forReading: setup.file) else { continue }
             let player = AVAudioPlayerNode()
             let pitch = AVAudioUnitTimePitch()
@@ -51,26 +59,25 @@ final class MixEngine {
             engine.attach(pitch)
             engine.connect(player, to: pitch, format: file.processingFormat)
             engine.connect(pitch, to: engine.mainMixerNode, format: file.processingFormat)
-            lanes.append((setup, player, pitch, file))
+            clips.append((setup, player, file))
         }
     }
 
     /// Changes a lane's volume or mute without restarting.
     func setGain(_ gain: Double, muted: Bool, for kind: StemKind) {
-        for lane in lanes where lane.setup.kind == kind { lane.player.volume = muted ? 0 : Float(gain) }
+        for clip in clips where clip.setup.kind == kind { clip.player.volume = muted ? 0 : Float(gain) }
     }
 
     // MARK: Transport
 
     func play(from time: Double? = nil) {
         let from = time ?? currentTime
-        guard !lanes.isEmpty else { return }
+        guard !clips.isEmpty else { return }
         if isPlaying { pause() }
         do { try engine.start() } catch { return }
-        // Every lane starts together at one host time a little in the future.
         let startHost = AVAudioTime.hostTime(forSeconds: AVAudioTime.seconds(forHostTime: mach_absolute_time()) + 0.1)
-        for lane in lanes { schedule(lane, from: from, at: startHost) }
-        for lane in lanes { lane.player.play() }
+        for clip in clips { schedule(clip, from: from, at: startHost) }
+        for clip in clips { clip.player.play() }
         playbackStart = (startHost, from)
         currentTime = from
         isPlaying = true
@@ -82,7 +89,7 @@ final class MixEngine {
     func pause() {
         ticker?.invalidate()
         ticker = nil
-        for lane in lanes { lane.player.stop() }
+        for clip in clips { clip.player.stop() }
         engine.pause()
         playbackStart = nil
         isPlaying = false
@@ -109,33 +116,23 @@ final class MixEngine {
         }
     }
 
-    /// Schedules one lane so that timeline second `from` plays at host time `at`. The lane's file time
-    /// for timeline `t` is `(t − start) × rate`.
-    private func schedule(_ lane: (setup: LaneSetup, player: AVAudioPlayerNode, pitch: AVAudioUnitTimePitch, file: AVAudioFile),
-                          from: Double, at hostTime: UInt64) {
-        let rate = lane.setup.rate
-        let sampleRate = lane.file.processingFormat.sampleRate
-        let fileSecondsAtFrom = (from - lane.setup.start) * rate
-        if fileSecondsAtFrom >= 0 {
-            let startFrame = AVAudioFramePosition(fileSecondsAtFrom * sampleRate)
-            let frames = AVAudioFrameCount(max(0, lane.file.length - startFrame))
-            guard frames > 0 else { return }
-            lane.player.scheduleSegment(lane.file, startingFrame: startFrame, frameCount: frames, at: AVAudioTime(hostTime: hostTime))
-        } else {
-            // The lane starts later: delay its whole file by that much timeline time.
-            let delay = -fileSecondsAtFrom / rate
-            let delayedHost = AVAudioTime.hostTime(forSeconds: AVAudioTime.seconds(forHostTime: hostTime) + delay)
-            lane.player.scheduleFile(lane.file, at: AVAudioTime(hostTime: delayedHost))
-        }
+    private func schedule(_ clip: (setup: ClipSetup, player: AVAudioPlayerNode, file: AVAudioFile), from: Double, at hostTime: UInt64) {
+        let s = MixPlan.clipSchedule(clip.setup.clip, barLength: grid.barLength, masterFirstBeat: grid.masterFirstBeat + clip.setup.offset,
+                                     rate: clip.setup.rate, sampleRate: clip.file.processingFormat.sampleRate, from: from)
+        guard s.frameCount > 0, s.startFrame < clip.file.length else { return }
+        let frames = AVAudioFrameCount(min(s.frameCount, clip.file.length - s.startFrame))
+        let delay = s.timelineStart - from
+        let when = AVAudioTime.hostTime(forSeconds: AVAudioTime.seconds(forHostTime: hostTime) + max(0, delay))
+        clip.player.scheduleSegment(clip.file, startingFrame: AVAudioFramePosition(s.startFrame), frameCount: frames, at: AVAudioTime(hostTime: when))
     }
 
     // MARK: Export
 
-    /// Renders the whole mix to a float WAV, off the main thread. Uses a fresh graph so a preview can go on.
-    nonisolated static func render(_ setups: [LaneSetup], duration: Double, to output: URL) throws {
+    /// Renders the whole mix to a float WAV, off the main thread, with a graph of its own.
+    nonisolated static func render(_ setups: [ClipSetup], grid: Grid, to output: URL) throws {
         let engine = AVAudioEngine()
         let format = AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 2)!
-        var players: [(AVAudioPlayerNode, AVAudioFile, LaneSetup)] = []
+        var players: [(AVAudioPlayerNode, AVAudioFile, ClipSetup)] = []
         for setup in setups {
             guard let file = try? AVAudioFile(forReading: setup.file) else { continue }
             let player = AVAudioPlayerNode()
@@ -152,24 +149,20 @@ final class MixEngine {
         try engine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: 4096)
         try engine.start()
         for (player, file, setup) in players {
-            let sampleRate = file.processingFormat.sampleRate
-            let fileSeconds = -setup.start * setup.rate
-            if fileSeconds >= 0 {
-                let startFrame = AVAudioFramePosition(fileSeconds * sampleRate)
-                let frames = AVAudioFrameCount(max(0, file.length - startFrame))
-                if frames > 0 { player.scheduleSegment(file, startingFrame: startFrame, frameCount: frames, at: nil) }
-            } else {
-                // Starts later in the mix: a silent lead-in of that many frames at the render rate.
-                let lead = AVAudioFramePosition(setup.start * format.sampleRate)
-                player.scheduleFile(file, at: AVAudioTime(sampleTime: lead, atRate: format.sampleRate))
-            }
+            let s = MixPlan.clipSchedule(setup.clip, barLength: grid.barLength, masterFirstBeat: grid.masterFirstBeat + setup.offset,
+                                         rate: setup.rate, sampleRate: file.processingFormat.sampleRate)
+            guard s.frameCount > 0, s.startFrame < file.length else { continue }
+            let frames = AVAudioFrameCount(min(s.frameCount, file.length - s.startFrame))
+            let lead = AVAudioFramePosition(max(0, s.timelineStart) * format.sampleRate)
+            player.scheduleSegment(file, startingFrame: AVAudioFramePosition(s.startFrame), frameCount: frames,
+                                   at: AVAudioTime(sampleTime: lead, atRate: format.sampleRate))
             player.play()
         }
         let settings: [String: Any] = [AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 44_100, AVNumberOfChannelsKey: 2,
                                        AVLinearPCMBitDepthKey: 32, AVLinearPCMIsFloatKey: true, AVLinearPCMIsBigEndianKey: false, AVLinearPCMIsNonInterleaved: false]
         let out = try AVAudioFile(forWriting: output, settings: settings, commonFormat: .pcmFormatFloat32, interleaved: false)
         guard let buffer = AVAudioPCMBuffer(pcmFormat: engine.manualRenderingFormat, frameCapacity: engine.manualRenderingMaximumFrameCount) else { return }
-        let total = AVAudioFramePosition(duration * format.sampleRate)
+        let total = AVAudioFramePosition(grid.duration * format.sampleRate)
         while engine.manualRenderingSampleTime < total {
             let frames = AVAudioFrameCount(min(AVAudioFramePosition(buffer.frameCapacity), total - engine.manualRenderingSampleTime))
             switch try engine.renderOffline(frames, to: buffer) {

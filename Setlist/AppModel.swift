@@ -192,14 +192,14 @@ final class AppModel {
             if which == "mix-go" {
                 var mix = self.mix(for: job)
                 // Vocals from the last song that has them, everything else from the first: a cross-song mix.
+                if mix.masterTrackID == nil { mix.masterTrackID = track.id }
                 for kind in StemKind.allCases {
                     for t in kind == .vocals ? job.tracks.reversed() : job.tracks {
-                        if let d = t.derived?.first(where: { $0.kind == .stem(kind) && $0.status == .done }) {
-                            var lane = mix.lane(kind); lane.trackID = t.id; lane.derivedID = d.id; mix.setLane(lane); break
+                        if let d = t.derived?.first(where: { $0.kind == .stem(kind) && $0.status == .done }), let clip = wholeClip(track: t, derived: d, in: job) {
+                            var lane = mix.lane(kind); lane.clips = [clip]; mix.setLane(lane); break
                         }
                     }
                 }
-                if mix.masterTrackID == nil { mix.masterTrackID = track.id }
                 saveMix(mix, in: job.id)
                 Task { do { try await exportMix(mix, named: "Debug mix", in: job) } catch { print("MIX EXPORT FAILED:", error) } }
             }
@@ -911,7 +911,7 @@ final class AppModel {
 
     /// The folder's mix, made on first use.
     func mix(for job: Job) -> Mix {
-        if let mix = job.mixes?.first { return mix }
+        if let mix = job.mixes?.first { return migratedMix(mix, in: job) }
         let master = job.tracks.first { $0.status == .done && $0.bpm != nil && ($0.derived ?? []).contains { $0.status == .done } }
         return Mix(name: master.map { "Mix of \($0.displayName)" } ?? "Mix", masterTrackID: master?.id)
     }
@@ -929,26 +929,59 @@ final class AppModel {
         job.tracks.contains { ($0.derived ?? []).contains { if case .stem = $0.kind { return $0.status == .done } else { return false } } }
     }
 
-    /// Lanes the engine can play, from the mix and the folder's files.
-    func laneSetups(for mix: Mix, in job: Job) -> (lanes: [MixEngine.LaneSetup], duration: Double) {
+    /// The master's grid: bar length, first beat and the mix's length.
+    func mixGrid(for mix: Mix, in job: Job) -> MixEngine.Grid {
         let master = job.tracks.first { $0.id == mix.masterTrackID }
-        let masterBPM = master?.bpm
-        let barLength = Track(index: 0, query: "").seconds(forBars: 1) // overwritten below when the master is known
-        let masterBar = master?.seconds(forBars: 1) ?? barLength
-        let masterFirst = master.map(MixPlan.firstBeat) ?? 0
-        var setups: [MixEngine.LaneSetup] = []
-        for lane in mix.lanes where !lane.isEmpty {
+        let barLength = master?.seconds(forBars: 1) ?? Track(index: 0, query: "").seconds(forBars: 1)
+        let duration = master?.duration ?? master.flatMap { file(of: $0, in: job) }.flatMap(AudioLoader.duration) ?? 0
+        return .init(barLength: barLength, masterFirstBeat: master.map(MixPlan.firstBeat) ?? 0, duration: duration)
+    }
+
+    /// A lane's rate and semitones for a stem of `track` against the master.
+    func mixMatch(for track: Track, mix: Mix, in job: Job) -> (rate: Double, semitones: Int) {
+        let master = job.tracks.first { $0.id == mix.masterTrackID }
+        return (MixPlan.rate(sourceBPM: track.bpm, masterBPM: master?.bpm), MixPlan.semitones(sourceKey: track.key, masterKey: master?.key))
+    }
+
+    /// A whole-stem clip for a stem of `track`, starting on the song's own first beat, placed at bar 0.
+    func wholeClip(track: Track, derived: DerivedFile, in job: Job) -> MixClip? {
+        guard let file = file(of: derived, in: job), let length = AudioLoader.duration(of: file) else { return nil }
+        let first = MixPlan.firstBeat(of: track)
+        return MixClip(trackID: track.id, derivedID: derived.id, sourceStart: first, length: max(0, length - first), at: 0)
+    }
+
+    /// Lanes from before clips existed get one whole-stem clip each.
+    func migratedMix(_ mix: Mix, in job: Job) -> Mix {
+        var mix = mix
+        for lane in mix.lanes where lane.clips.isEmpty && !lane.isEmpty {
             guard let track = job.tracks.first(where: { $0.id == lane.trackID }),
-                  let derived = track.derived?.first(where: { $0.id == lane.derivedID }), derived.status == .done,
-                  let file = file(of: derived, in: job) else { continue }
-            let rate = MixPlan.rate(sourceBPM: track.bpm, masterBPM: masterBPM)
-            let semitones = MixPlan.semitones(sourceKey: track.key, masterKey: master?.key)
-            let start = MixPlan.laneStart(masterFirstBeat: masterFirst, laneFirstBeat: MixPlan.firstBeat(of: track), rate: rate,
-                                          barLength: masterBar, nudgeBars: lane.nudgeBars, nudgeMilliseconds: lane.nudgeMilliseconds)
-            setups.append(.init(kind: lane.kind, file: file, rate: rate, semitones: semitones, start: start, gain: lane.gain, muted: lane.muted))
+                  let derived = track.derived?.first(where: { $0.id == lane.derivedID }),
+                  let clip = wholeClip(track: track, derived: derived, in: job) else { continue }
+            var updated = lane
+            updated.clips = [clip]
+            updated.trackID = nil
+            updated.derivedID = nil
+            mix.setLane(updated)
         }
-        let duration = master?.duration ?? setups.compactMap { AudioLoader.duration(of: $0.file) }.max() ?? 0
-        return (setups, duration)
+        return mix
+    }
+
+    /// Clips the engine can play, from the mix and the folder's files.
+    func clipSetups(for mix: Mix, in job: Job) -> [MixEngine.ClipSetup] {
+        let grid = mixGrid(for: mix, in: job)
+        var setups: [MixEngine.ClipSetup] = []
+        for lane in mix.lanes {
+            let offset = Double(lane.nudgeBars) * grid.barLength + Double(lane.nudgeMilliseconds) / 1000
+            for clip in lane.clips {
+                guard let track = job.tracks.first(where: { $0.id == clip.trackID }),
+                      let derived = track.derived?.first(where: { $0.id == clip.derivedID }), derived.status == .done,
+                      let file = file(of: derived, in: job) else { continue }
+                let match = mixMatch(for: track, mix: mix, in: job)
+                setups.append(.init(kind: lane.kind, clip: clip, file: file, rate: match.rate, semitones: match.semitones,
+                                    gain: lane.gain, muted: lane.muted, offset: offset))
+            }
+        }
+        return setups
     }
 
     /// Whether an export is running, for the mixer window.
@@ -956,13 +989,14 @@ final class AppModel {
 
     /// Renders the mix to a new MP3 in the folder and lists it as a song, then analyses it like a download.
     func exportMix(_ mix: Mix, named name: String, in job: Job) async throws {
-        let (setups, duration) = laneSetups(for: mix, in: job)
-        guard !setups.isEmpty, duration > 0, let dir = directory(of: job) else { throw KeyShifter.Error.render("the mix has no stems") }
+        let setups = clipSetups(for: mix, in: job)
+        let grid = mixGrid(for: mix, in: job)
+        guard !setups.isEmpty, grid.duration > 0, let dir = directory(of: job) else { throw KeyShifter.Error.render("the mix has no stems") }
         isExportingMix = true
         defer { isExportingMix = false }
         let wav = dir.appendingPathComponent(".mix-\(UUID().uuidString).wav")
         defer { try? FileManager.default.removeItem(at: wav) }
-        try await Task.detached(priority: .userInitiated) { try MixEngine.render(setups, duration: duration, to: wav) }.value
+        try await Task.detached(priority: .userInitiated) { try MixEngine.render(setups, grid: grid, to: wav) }.value
         guard var current = self.job(id: job.id) else { return }
         let index = (current.tracks.map(\.index).max() ?? 0) + 1
         var track = Track(index: index, query: name)

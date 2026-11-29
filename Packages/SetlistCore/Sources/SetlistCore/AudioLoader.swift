@@ -39,6 +39,18 @@ public enum AudioLoader {
         return samples
     }
 
+    /// The loudest sample in each slice of `1/perSecond` seconds, 0…1, for drawing a waveform.
+    public static func peaks(of url: URL, perSecond: Int) throws -> [Float] {
+        // Read at 8 kHz: enough to keep every musical sound, and small.
+        let samples = try mono(url, sampleRate: 8000, maxSeconds: nil)
+        let bin = max(1, 8000 / max(perSecond, 1))
+        return stride(from: 0, to: samples.count - bin + 1, by: bin).map { start in
+            var peak: Float = 0
+            for i in start..<(start + bin) { peak = max(peak, abs(samples[i])) }
+            return min(1, peak)
+        }
+    }
+
     /// Length of the file in seconds, read from its header; nil when it cannot be opened.
     public static func duration(of url: URL) -> Double? {
         guard let file = try? AVAudioFile(forReading: url) else { return nil }

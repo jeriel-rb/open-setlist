@@ -49,3 +49,23 @@ final class AudioLoaderTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(AudioLoader.duration(of: url)), 30, accuracy: 0.01)
     }
 }
+
+final class AudioPeaksTests: XCTestCase {
+    private let audio = SampleFiles()
+
+    override func tearDown() { audio.removeAll() }
+
+    func testPeaksFollowTheLoudness() throws {
+        // 4 s: silent, loud, quiet, loud.
+        let url = try audio.write(seconds: 4, sampleRate: 22_050) { t in
+            let level: Float = t < 1 ? 0 : t < 2 ? 0.8 : t < 3 ? 0.1 : 0.8
+            return level * Float(sin(2 * .pi * 220 * t))
+        }
+        let peaks = try AudioLoader.peaks(of: url, perSecond: 10)
+        XCTAssertEqual(peaks.count, 40)
+        XCTAssertLessThan(peaks[5], 0.05)
+        XCTAssertGreaterThan(peaks[15], 0.7)
+        XCTAssertLessThan(peaks[25], 0.15)
+        XCTAssertGreaterThan(peaks[35], 0.7)
+    }
+}
