@@ -43,6 +43,11 @@ struct TrackTableView: View {
             }
 
             HStack {
+                // ⌘⌫ and Delete remove the selected rows, like the minus button.
+                Button("Remove Selected Rows") { removeSelected() }
+                    .keyboardShortcut(.delete, modifiers: .command)
+                    .opacity(0).frame(width: 0, height: 0).accessibilityHidden(true)
+                    .disabled(selection.isEmpty)
                 ControlGroup {
                     Button {
                         let next = (tracks.map(\.index).max() ?? 0) + 1
@@ -52,9 +57,7 @@ struct TrackTableView: View {
                     }
                     .help("Add a row")
                     Button {
-                        tracks.removeAll { selection.contains($0.id) }
-                        selection.removeAll()
-                        for i in tracks.indices { tracks[i].index = i + 1 }
+                        removeSelected()
                     } label: {
                         Image(systemName: "minus").frame(width: 14, height: 14)
                     }
@@ -66,6 +69,14 @@ struct TrackTableView: View {
             }
             .controlSize(.small)
         }
+        .onDeleteCommand { removeSelected() }
+    }
+
+    private func removeSelected() {
+        guard !selection.isEmpty else { return }
+        tracks.removeAll { selection.contains($0.id) }
+        selection.removeAll()
+        for i in tracks.indices { tracks[i].index = i + 1 }
     }
 
     private var indexColumn: TableColumn<Binding<Track>, Never, Text, Text> {

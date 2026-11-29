@@ -18,8 +18,9 @@ struct HistoryRow: View {
 
     var body: some View {
         HStack {
-            Image(systemName: icon)
+            Image(systemName: job.displayIcon)
                 .foregroundStyle(.secondary)
+                .frame(width: 18)
             VStack(alignment: .leading, spacing: 2) {
                 if isRenaming {
                     TextField("Job name", text: $draft)
@@ -54,14 +55,6 @@ struct HistoryRow: View {
     private func finish() {
         let name = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         onRenameEnded(name.isEmpty || name == job.name ? nil : name)
-    }
-
-    private var icon: String {
-        switch job.kind {
-        case .pasteList: "text.alignleft"
-        case .link: "link"
-        case .youtubeSet: "waveform.badge.magnifyingglass"
-        }
     }
 
     private var subtitle: String {

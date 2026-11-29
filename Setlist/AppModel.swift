@@ -846,6 +846,9 @@ final class AppModel {
         NSWorkspace.shared.urlForApplication(withBundleIdentifier: RekordboxSettings.bundleIdentifier) != nil
     }
 
+    /// The folder whose files are being renamed from the sidebar menu.
+    var renameFilesRequest: Job?
+
     /// The import guide sheet ("Show me how"), shown over the main window.
     var showRekordboxGuide = false
     /// The connect sheet, when something asks for rekordbox before it is connected.
@@ -979,6 +982,13 @@ final class AppModel {
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    /// Gives a folder a different sidebar icon; nil goes back to the one for its kind.
+    func setIcon(_ icon: String?, of job: Job) {
+        guard let i = jobs.firstIndex(where: { $0.id == job.id }) else { return }
+        jobs[i].icon = icon
+        try? store.save(jobs[i])
     }
 
     /// Renames the files a job has already downloaded to a new format, for that job only.

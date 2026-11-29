@@ -136,6 +136,8 @@ public struct Job: Codable, Equatable, Identifiable, Sendable {
     public var fileNameFormat: FileNameFormat?
     /// Whether hot cues are found for this job's downloads. nil (jobs from before hot cues) means no.
     public var findsCues: Bool?
+    /// The SF Symbol shown in the sidebar; nil means the one for the job's kind.
+    public var icon: String?
 
     public init(name: String, kind: JobKind, sourceURL: URL? = nil, tracks: [Track]) {
         self.id = UUID()
@@ -236,4 +238,23 @@ public extension Job {
         }
         return copy
     }
+}
+
+public extension Job {
+    /// The sidebar icon for each kind of job.
+    static func icon(for kind: JobKind) -> String {
+        switch kind {
+        case .pasteList: "text.alignleft"
+        case .link: "link"
+        case .youtubeSet: "play.rectangle"
+        }
+    }
+
+    /// Icons a folder can be given from its menu, the kind icons first.
+    static let iconChoices: [String] = [
+        "text.alignleft", "link", "play.rectangle", "music.note.list", "flame", "star", "heart", "bolt",
+        "sparkles", "moon.stars", "sun.max", "headphones", "mic", "guitars", "waveform", "party.popper",
+    ]
+
+    var displayIcon: String { icon ?? Self.icon(for: kind) }
 }

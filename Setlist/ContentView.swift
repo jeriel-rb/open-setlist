@@ -37,6 +37,10 @@ struct ContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             model.reloadJobs()
         }
+        .sheet(item: $model.renameFilesRequest) { job in
+            RenameFilesSheet(job: job)
+                .environment(model)
+        }
         .sheet(isPresented: $model.showRekordboxGuide) {
             RekordboxGuideSheet()
                 .environment(model)

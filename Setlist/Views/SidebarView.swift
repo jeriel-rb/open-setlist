@@ -33,7 +33,17 @@ struct SidebarView: View {
                     .tag(SidebarItem.job(job.id))
                     .contextMenu {
                         Button("Rename") { renamingID = job.id }
+                        Menu("Icon") {
+                            Picker("Icon", selection: Binding(get: { job.displayIcon }, set: { model.setIcon($0, of: job) })) {
+                                ForEach(Job.iconChoices, id: \.self) { Label($0.replacingOccurrences(of: ".", with: " "), systemImage: $0).tag($0) }
+                            }
+                            .pickerStyle(.inline)
+                            .labelsHidden()
+                        }
                         Button("Show in Finder") { model.revealInFinder(job) }
+                        if !model.isBusy(job), job.tracks.contains(where: { $0.status == .done }) {
+                            Button("Rename Files…") { model.renameFilesRequest = job }
+                        }
                         Button("Find Hot Cues") { model.findCues(for: nil, in: job) }
                             .disabled(model.isBusy(job) || job.canResumeMix)
                         if model.isRekordboxInstalled {

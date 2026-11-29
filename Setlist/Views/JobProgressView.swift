@@ -14,7 +14,6 @@ struct JobProgressView: View {
     @State private var searching = false
     /// Set by an arrow key, so the row it moves to is played when a song is already playing.
     @State private var movedByArrow = false
-    @State private var renamingFiles = false
     /// Click a column header to sort by it; click again to reverse.
     @State private var sortOrder = [KeyPathComparator(\Track.index)]
     @State private var title = ""
@@ -103,12 +102,6 @@ struct JobProgressView: View {
                     .help("Paste more links and download them into this folder.")
                 }
                 if !model.isBusy(job), job.tracks.contains(where: { $0.status == .done }) {
-                    Button {
-                        renamingFiles = true
-                    } label: {
-                        Label("Rename Files…", systemImage: "character.cursor.ibeam")
-                    }
-                    .help("Change how the files in this folder are named.")
                     if model.isRekordboxInstalled {
                         Button {
                             model.openInRekordbox()
@@ -222,6 +215,15 @@ struct JobProgressView: View {
             } primaryAction: { ids in
                 if let track = job.tracks.first(where: { ids.contains($0.id) }) { play(track) }
             }
+            // ⌘⌫ moves the selected songs to the Trash, as in Finder.
+            .onKeyPress(.delete, phases: .down) { press in
+                guard press.modifiers.contains(.command), model.canEditTracks(of: job) else { return .ignored }
+                let chosen = job.tracks.filter { selectedTracks.contains($0.id) }
+                guard !chosen.isEmpty else { return .ignored }
+                model.delete(chosen, from: job)
+                selectedTracks.removeAll()
+                return .handled
+            }
             // Space plays the selected song, or pauses and resumes it when it is the one playing.
             .onKeyPress(.space) {
                 guard let track = selectedTrack else { return .ignored }
@@ -270,9 +272,6 @@ struct JobProgressView: View {
                 .opacity(0)
                 .frame(width: 0, height: 0)
                 .accessibilityHidden(true)
-        }
-        .sheet(isPresented: $renamingFiles) {
-            RenameFilesSheet(job: job)
         }
         .alert("Rename Song", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }), presenting: renaming) { track in
             TextField("Artist - Title", text: $newTrackName)

@@ -53,4 +53,15 @@ final class HotCueModelTests: XCTestCase {
         XCTAssertNil(job.tracks[0].duration)
         XCTAssertNil(job.findsCues)
     }
+
+    func testJobIconRoundTripsAndDefaultsToKind() throws {
+        var job = Job(name: "x", kind: .link, tracks: [])
+        XCTAssertEqual(job.displayIcon, "link")
+        XCTAssertEqual(Job(name: "x", kind: .pasteList, tracks: []).displayIcon, "text.alignleft")
+        XCTAssertEqual(Job(name: "x", kind: .youtubeSet, tracks: []).displayIcon, "play.rectangle")
+        job.icon = "flame"
+        let data = try JSONEncoder().encode(job)
+        XCTAssertEqual(try JSONDecoder().decode(Job.self, from: data).displayIcon, "flame")
+        XCTAssertTrue(Job.iconChoices.contains("flame"))
+    }
 }
