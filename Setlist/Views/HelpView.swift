@@ -35,6 +35,12 @@ struct HelpView: View {
                     Text("**Key** is shown as a Camelot code such as 8A. Two songs usually mix well when the number is the same or one apart and the letter matches: 8A goes with 7A, 8A and 9A. A is minor, B is major. Hover over a key to see its musical name.")
                 }
 
+                section("Hot cues and rekordbox") {
+                    Text("With **Hot cues** ticked on the download bar, pads A–H are set where each song changes: the start, where the beat comes in, the build-up, the drop, the breakdown and so on. Settings → Hot cues says what each pad marks. Right-click songs or a folder → **Find Hot Cues** to add or redo them.")
+                    Text("Connect rekordbox in Settings and every Setlist folder shows up as a playlist under **rekordbox xml** (the <> icon) in rekordbox's sidebar. Press refresh there to see new downloads, then right-click a folder → **Import Playlist**, or drag songs onto your own playlists. A song already in your rekordbox collection asks whether to load the new information; Yes brings the cues in.")
+                    Text("rekordbox finds songs by where their files are. Renaming a folder or its files, here or in Finder, makes rekordbox show those songs as missing; its Relocate command finds them again.")
+                }
+
                 section("Source") {
                     Text("The page the audio was downloaded from. Click it to open that page and check it is the version you wanted.")
                 }

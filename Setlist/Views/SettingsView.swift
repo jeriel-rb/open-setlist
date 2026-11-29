@@ -29,6 +29,7 @@ struct SettingsView: View {
                 }
             }
             HotCueSettingsSection()
+            RekordboxSettingsSection()
             FileNameSettings(format: $model.fileNameFormat, title: "File names",
                              note: "Used for downloads you start from now on. To change files you already have, open the job and choose Rename Files.")
             Section("Appearance") {

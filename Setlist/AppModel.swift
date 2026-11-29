@@ -114,6 +114,8 @@ final class AppModel {
     var ytDlpUpdateResult: String?
 
     private let defaults: UserDefaults
+    /// rekordbox's settings file. Debug builds accept `-rekordboxSettingsFile <path>` to use a copy.
+    let rekordboxSettingsFile: URL
     let runner: any CommandRunning
     let locator: ToolLocator
 
@@ -149,6 +151,12 @@ final class AppModel {
         let hotCues = defaults.object(forKey: Keys.hotCuesByDefault) as? Bool ?? true
         self.hotCuesByDefault = hotCues
         self.hotCuesForNextDownload = hotCues
+        #if DEBUG
+        self.rekordboxSettingsFile = defaults.string(forKey: "rekordboxSettingsFile").map { URL(fileURLWithPath: $0) }
+            ?? RekordboxSettings.defaultFile
+        #else
+        self.rekordboxSettingsFile = RekordboxSettings.defaultFile
+        #endif
         try? FileManager.default.removeItem(at: Self.legacyWorkRoot)
         reloadJobs()
     }
@@ -658,6 +666,7 @@ final class AppModel {
             replace(finished)
             runningTasks[jobID] = nil
             isWorking = !runningTasks.isEmpty
+            syncRekordbox()
         }
     }
 
@@ -726,8 +735,83 @@ final class AppModel {
         change(&jobs[j].tracks[t])
     }
 
-    /// Rewrites the rekordbox file; filled in with the rekordbox connection.
-    func syncRekordbox() {}
+    // MARK: rekordbox
+
+    /// The rekordbox library file Setlist keeps: every folder as a playlist, with hot cues.
+    var rekordboxXMLURL: URL { outputRoot.appendingPathComponent("rekordbox.xml") }
+
+    /// True when rekordbox imports from `rekordboxXMLURL`; the file is only kept up to date then.
+    private(set) var isRekordboxConnected = false
+
+    var isRekordboxInstalled: Bool {
+        NSWorkspace.shared.urlForApplication(withBundleIdentifier: RekordboxSettings.bundleIdentifier) != nil
+    }
+
+    var isRekordboxRunning: Bool {
+        !NSRunningApplication.runningApplications(withBundleIdentifier: RekordboxSettings.bundleIdentifier).isEmpty
+    }
+
+    func refreshRekordboxStatus() {
+        isRekordboxConnected = RekordboxSettings.isConnected(file: rekordboxSettingsFile, to: rekordboxXMLURL)
+    }
+
+    enum RekordboxConnectResult: Equatable {
+        case connected, rekordboxRunning
+        case failed(String)
+    }
+
+    /// Points rekordbox at Setlist's library file. Never while rekordbox runs: it rewrites its settings
+    /// when it quits, and quitting it is left to the person using it.
+    func connectRekordbox() -> RekordboxConnectResult {
+        guard !isRekordboxRunning else { return .rekordboxRunning }
+        do {
+            try FileManager.default.createDirectory(at: outputRoot, withIntermediateDirectories: true)
+            try RekordboxSettings.connect(file: rekordboxSettingsFile, to: rekordboxXMLURL)
+        } catch RekordboxSettings.Error.missingFile {
+            return .failed("rekordbox's settings file was not found. Open rekordbox once, quit it, and try again.")
+        } catch RekordboxSettings.Error.missingKey {
+            return .failed("rekordbox's settings file does not look the way Setlist expects.")
+        } catch {
+            return .failed(error.localizedDescription)
+        }
+        refreshRekordboxStatus()
+        syncRekordbox()
+        return .connected
+    }
+
+    /// The write in progress, so writes happen in the order they were asked for.
+    private var rekordboxWrite: Task<Void, Never>?
+
+    /// Rewrites the rekordbox file from the jobs as they are now, when rekordbox is connected.
+    func syncRekordbox() {
+        guard isRekordboxConnected else { return }
+        let snapshot: [(name: String, songs: [(track: Track, file: URL)])] = jobs.map { job in
+            (job.name, job.tracks.compactMap { track in
+                guard let file = file(of: track, in: job), file.lastPathComponent != MixState.keptFileName else { return nil }
+                return (track, file)
+            })
+        }
+        let url = rekordboxXMLURL
+        let previous = rekordboxWrite
+        rekordboxWrite = Task.detached(priority: .utility) { [weak self] in
+            await previous?.value
+            let playlists = snapshot.map { job in
+                RekordboxPlaylist(name: job.name, entries: job.songs.map { song in
+                    let seconds = song.track.duration ?? AudioLoader.duration(of: song.file)
+                    return RekordboxEntry(track: song.track, file: song.file, seconds: seconds.map { Int($0.rounded()) })
+                })
+            }
+            do {
+                try RekordboxXML.write(RekordboxXML.document(playlists), to: url)
+            } catch RekordboxXML.Error.foreignFile {
+                await MainActor.run {
+                    self?.errorMessage = "There is already a rekordbox.xml in your Setlist folder that Setlist did not make. Move it away to use the rekordbox connection."
+                }
+            } catch {
+                await MainActor.run { self?.errorMessage = "Could not update the rekordbox file: \(error.localizedDescription)" }
+            }
+        }
+    }
 
     // MARK: History and files
 
@@ -747,6 +831,8 @@ final class AppModel {
             jobs = loaded
             // The open job's folder may have been deleted or moved away.
             if case let .job(id) = selection, !loaded.contains(where: { $0.id == id }) { selection = .text }
+            refreshRekordboxStatus()
+            syncRekordbox()
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -759,6 +845,7 @@ final class AppModel {
         do {
             try store.rename(&updated, to: newName, moveFolder: !isBusy(updated))
             jobs[i] = updated
+            syncRekordbox()
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -771,6 +858,7 @@ final class AppModel {
         do {
             try store.renameFiles(of: &updated, to: format)
             jobs[i] = updated
+            syncRekordbox()
         } catch {
             // Some files may already carry their new names; show the folder as it now is.
             jobs[i] = updated
@@ -792,6 +880,7 @@ final class AppModel {
             try store.renameTrack(track.id, in: &updated, to: newName)
             store.stampListOrder(of: updated)
             jobs[i] = updated
+            syncRekordbox()
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -808,6 +897,7 @@ final class AppModel {
         }
         // Whatever was removed before an error is gone; show the job as it now is.
         jobs[i] = updated
+        syncRekordbox()
     }
 
     /// Moves a finished job's folder, downloads included, to the Trash and drops it from history.
@@ -819,6 +909,7 @@ final class AppModel {
             }
             jobs.removeAll { $0.id == job.id }
             if selection == .job(job.id) { selection = .text }
+            syncRekordbox()
         } catch {
             errorMessage = error.localizedDescription
         }
