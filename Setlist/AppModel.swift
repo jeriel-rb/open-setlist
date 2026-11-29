@@ -182,11 +182,27 @@ final class AppModel {
         // `-openJob <name>` opens that folder at launch, for pictures of the songs table.
         if let name = defaults.string(forKey: "openJob"), let job = jobs.first(where: { $0.name == name }) { selection = .job(job.id) }
         // `-debugSheet stems|key` opens that sheet for the opened folder's first song, for pictures and crash hunting.
-        if let which = defaults.string(forKey: "debugSheet"), case let .job(id) = selection, let job = job(id: id), let track = job.tracks.first {
+        if let which = defaults.string(forKey: "debugSheet"), case let .job(id) = selection, let job = job(id: id),
+           let track = job.tracks.indices.contains(max(0, defaults.integer(forKey: "debugTrack") - 1)) ? job.tracks[max(0, defaults.integer(forKey: "debugTrack") - 1)] : job.tracks.first {
             if which == "stems" { extractRequest = (job, [track]) } else if which == "key" { keyRequest = (job, track) }
             // "stems-go" skips the sheet and starts the work, with the Fast model.
             if which == "stems-go" { stemQuality = .fast; extractStems(StemKind.allCases, from: [track], in: job) }
             if which == "key-go" { changeKey(of: track, in: job, to: "8A") }
+            // "mix-go" fills the mixer's lanes with the first stems found and exports the mix.
+            if which == "mix-go" {
+                var mix = self.mix(for: job)
+                // Vocals from the last song that has them, everything else from the first: a cross-song mix.
+                for kind in StemKind.allCases {
+                    for t in kind == .vocals ? job.tracks.reversed() : job.tracks {
+                        if let d = t.derived?.first(where: { $0.kind == .stem(kind) && $0.status == .done }) {
+                            var lane = mix.lane(kind); lane.trackID = t.id; lane.derivedID = d.id; mix.setLane(lane); break
+                        }
+                    }
+                }
+                if mix.masterTrackID == nil { mix.masterTrackID = track.id }
+                saveMix(mix, in: job.id)
+                Task { do { try await exportMix(mix, named: "Debug mix", in: job) } catch { print("MIX EXPORT FAILED:", error) } }
+            }
         }
         #endif
         // A folder chosen in Settings is saved in the app's own defaults; a launch argument does not count.
@@ -889,6 +905,100 @@ final class AppModel {
         }
         saveJob(jobID)
         syncRekordbox()
+    }
+
+    // MARK: Mixer
+
+    /// The folder's mix, made on first use.
+    func mix(for job: Job) -> Mix {
+        if let mix = job.mixes?.first { return mix }
+        let master = job.tracks.first { $0.status == .done && $0.bpm != nil && ($0.derived ?? []).contains { $0.status == .done } }
+        return Mix(name: master.map { "Mix of \($0.displayName)" } ?? "Mix", masterTrackID: master?.id)
+    }
+
+    func saveMix(_ mix: Mix, in jobID: UUID) {
+        guard let i = jobs.firstIndex(where: { $0.id == jobID }) else { return }
+        var mixes = jobs[i].mixes ?? []
+        if let m = mixes.firstIndex(where: { $0.id == mix.id }) { mixes[m] = mix } else { mixes.append(mix) }
+        jobs[i].mixes = mixes
+        try? store.save(jobs[i])
+    }
+
+    /// True when the folder has at least one stem to mix with.
+    func canMix(_ job: Job) -> Bool {
+        job.tracks.contains { ($0.derived ?? []).contains { if case .stem = $0.kind { return $0.status == .done } else { return false } } }
+    }
+
+    /// Lanes the engine can play, from the mix and the folder's files.
+    func laneSetups(for mix: Mix, in job: Job) -> (lanes: [MixEngine.LaneSetup], duration: Double) {
+        let master = job.tracks.first { $0.id == mix.masterTrackID }
+        let masterBPM = master?.bpm
+        let barLength = Track(index: 0, query: "").seconds(forBars: 1) // overwritten below when the master is known
+        let masterBar = master?.seconds(forBars: 1) ?? barLength
+        let masterFirst = master.map(MixPlan.firstBeat) ?? 0
+        var setups: [MixEngine.LaneSetup] = []
+        for lane in mix.lanes where !lane.isEmpty {
+            guard let track = job.tracks.first(where: { $0.id == lane.trackID }),
+                  let derived = track.derived?.first(where: { $0.id == lane.derivedID }), derived.status == .done,
+                  let file = file(of: derived, in: job) else { continue }
+            let rate = MixPlan.rate(sourceBPM: track.bpm, masterBPM: masterBPM)
+            let semitones = MixPlan.semitones(sourceKey: track.key, masterKey: master?.key)
+            let start = MixPlan.laneStart(masterFirstBeat: masterFirst, laneFirstBeat: MixPlan.firstBeat(of: track), rate: rate,
+                                          barLength: masterBar, nudgeBars: lane.nudgeBars, nudgeMilliseconds: lane.nudgeMilliseconds)
+            setups.append(.init(kind: lane.kind, file: file, rate: rate, semitones: semitones, start: start, gain: lane.gain, muted: lane.muted))
+        }
+        let duration = master?.duration ?? setups.compactMap { AudioLoader.duration(of: $0.file) }.max() ?? 0
+        return (setups, duration)
+    }
+
+    /// Whether an export is running, for the mixer window.
+    private(set) var isExportingMix = false
+
+    /// Renders the mix to a new MP3 in the folder and lists it as a song, then analyses it like a download.
+    func exportMix(_ mix: Mix, named name: String, in job: Job) async throws {
+        let (setups, duration) = laneSetups(for: mix, in: job)
+        guard !setups.isEmpty, duration > 0, let dir = directory(of: job) else { throw KeyShifter.Error.render("the mix has no stems") }
+        isExportingMix = true
+        defer { isExportingMix = false }
+        let wav = dir.appendingPathComponent(".mix-\(UUID().uuidString).wav")
+        defer { try? FileManager.default.removeItem(at: wav) }
+        try await Task.detached(priority: .userInitiated) { try MixEngine.render(setups, duration: duration, to: wav) }.value
+        guard var current = self.job(id: job.id) else { return }
+        let index = (current.tracks.map(\.index).max() ?? 0) + 1
+        var track = Track(index: index, query: name)
+        track.status = .done
+        let format = current.fileNameFormat ?? .standard
+        let output = dir.appendingPathComponent(format.fileName(index: index, text: name)).appendingPathExtension("mp3")
+        var tags = ["title": name]
+        if let master = current.tracks.first(where: { $0.id == mix.masterTrackID }) {
+            if let bpm = master.bpm { tags["TBPM"] = String(bpm) }
+            if let keyName = master.keyName { tags["TKEY"] = TrackAnalysis(bpm: 0, camelot: "", keyName: keyName).id3Key }
+        }
+        try await FFmpeg(runner: runner, locator: locator).encodeMP3(input: wav, output: output, tags: tags)
+        track.outputPath = output.path
+        track.duration = AudioLoader.duration(of: output)
+        current.tracks.append(track)
+        try store.save(current)
+        replace(current)
+        syncRekordbox()
+        // BPM, key and hot cues, the way a download gets them.
+        let pattern = cuePattern
+        let analysed = await Task.detached(priority: .utility) { () -> TrackAnalysis? in
+            guard var analysis = try? AudioAnalyzer().analyze(file: output) else { return nil }
+            analysis.cues = (try? CueDetector().detect(file: output, pattern: pattern, bpmHint: analysis.bpm)) ?? []
+            return analysis
+        }.value
+        if let analysed {
+            try? await FFmpeg(runner: runner, locator: locator).writeTags(file: output, bpm: analysed.bpm, key: analysed.id3Key)
+            updateTrack(track.id, in: job.id) { t in
+                t.bpm = analysed.bpm
+                t.key = analysed.camelot
+                t.keyName = analysed.keyName
+                t.cues = analysed.cues
+            }
+            saveJob(job.id)
+            syncRekordbox()
+        }
     }
 
     private func saveJob(_ id: UUID) {

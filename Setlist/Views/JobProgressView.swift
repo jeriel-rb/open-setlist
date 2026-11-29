@@ -4,6 +4,7 @@ import SetlistCore
 struct JobProgressView: View {
     @Environment(AppModel.self) private var model
     @Environment(Player.self) private var player
+    @Environment(\.openWindow) private var openWindow
     let job: Job
     @State private var selectedTracks = Set<TrackRow.ID>()
     /// Songs whose stems and copies are folded away.
@@ -102,6 +103,15 @@ struct JobProgressView: View {
                         Label("Add Songs…", systemImage: "plus")
                     }
                     .help("Paste more links and download them into this folder.")
+                }
+                if job.tracks.contains(where: { $0.status == .done }) {
+                    Button {
+                        openWindow(id: "mixer", value: job.id)
+                    } label: {
+                        Label("Mixer", systemImage: "slider.horizontal.3")
+                    }
+                    .disabled(!model.canMix(job))
+                    .help(model.canMix(job) ? "Mix stems from this folder's songs into a new song." : "Extract stems from a song first (right-click it).")
                 }
                 if !model.isBusy(job), job.tracks.contains(where: { $0.status == .done }) {
                     if model.isRekordboxInstalled {
@@ -217,6 +227,9 @@ struct JobProgressView: View {
                     Button("Find Hot Cues") { model.findCues(for: Set(withFiles.map(\.id)), in: job) }
                         .disabled(!model.canEditTracks(of: job))
                     Divider()
+                    Button("Open in Mixer") { openWindow(id: "mixer", value: job.id) }
+                        .disabled(!model.canMix(job))
+                        .help(model.canMix(job) ? "" : "Extract stems first.")
                     Button("Extract Stems…") { model.extractRequest = (job, withFiles) }
                         .disabled(!model.canEditTracks(of: job))
                     if withFiles.count == 1, let track = withFiles.first {

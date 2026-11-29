@@ -25,12 +25,18 @@ final class WindowSnapshotter {
                 }
                 // A sheet (the welcome, say) is its own window on top of the main one.
                 self.capture(window.attachedSheet ?? window, into: dir)
+                // Other windows of ours (the mixer) get their own pictures, named after their titles.
+                for other in NSApp.windows where other !== window && other.isVisible && other.styleMask.contains(.titled) && other.contentView != nil {
+                    self.capture(other, into: dir, suffix: "-" + String(other.title.replacingOccurrences(of: "/", with: "-").prefix(40)))
+                }
             }
         }
     }
 
     private static var mainWindow: NSWindow? {
-        NSApp.windows.first { $0.isVisible && $0.styleMask.contains(.titled) && $0.title != "Setlist Help" && $0.contentView != nil }
+        let candidates = NSApp.windows.filter { $0.isVisible && $0.styleMask.contains(.titled) && $0.title != "Setlist Help" && $0.contentView != nil }
+        // The window in front, when it is one of ours: the mixer opens over the main window.
+        return candidates.first { $0.isKeyWindow } ?? candidates.first
     }
 
     /// `CGWindowListCreateImage`, looked up by name: the SDK no longer declares it, but it is the one call
@@ -42,12 +48,12 @@ final class WindowSnapshotter {
         return unsafeBitCast(symbol, to: WindowImage.self)
     }()
 
-    private func capture(_ window: NSWindow, into dir: URL) {
+    private func capture(_ window: NSWindow, into dir: URL, suffix: String = "") {
         let onlyThisWindow: UInt32 = 1 << 3, bestResolution: UInt32 = 1 << 3
         guard let image = Self.windowImage?(.null, onlyThisWindow, UInt32(window.windowNumber), bestResolution)?.takeRetainedValue(),
               let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { return }
-        count += 1
-        try? data.write(to: dir.appendingPathComponent(String(format: "frame-%05d.png", count)))
+        if suffix.isEmpty { count += 1 }
+        try? data.write(to: dir.appendingPathComponent(String(format: "frame-%05d", count) + suffix + ".png"))
     }
 }
 #endif
