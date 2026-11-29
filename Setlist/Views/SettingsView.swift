@@ -64,10 +64,26 @@ struct SettingsView: View {
                     }
                 }
             }
+            Section("Welcome") {
+                LabeledContent {
+                    Button("Show Welcome Again") { showWelcome() }
+                } label: {
+                    Text("New-user welcome")
+                    Text("Walk through what Setlist does, where your music goes, hot cues and rekordbox again.")
+                }
+            }
         }
         .formStyle(.grouped)
         .frame(width: 480)
         .task { await model.loadYtDlpVersion() }
+    }
+
+    /// The welcome opens over the main window, so Settings closes to put it in view.
+    private func showWelcome() {
+        model.showWelcomeAgain()
+        let settings = NSApp.keyWindow
+        settings?.close()
+        NSApp.windows.first { $0 !== settings && $0.isVisible && $0.canBecomeMain }?.makeKeyAndOrderFront(nil)
     }
 }
 
