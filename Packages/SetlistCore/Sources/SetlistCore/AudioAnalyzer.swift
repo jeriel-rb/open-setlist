@@ -38,55 +38,13 @@ public struct AudioAnalyzer: Sendable {
     }
 
     public func analyze(file: URL) throws -> TrackAnalysis {
-        let samples = try loadMono(file)
+        let samples = try AudioLoader.mono(file, sampleRate: Self.analysisRate, maxSeconds: maxSeconds)
         let seconds = Double(samples.count) / Self.analysisRate
         guard seconds >= 2 else { throw Error.tooShort(seconds: seconds) }
 
         let (pitchClass, minor) = Self.estimateKey(samples)
         let bpm = Self.estimateTempo(samples)
         return TrackAnalysis(bpm: bpm, camelot: Self.camelot(pitchClass: pitchClass, minor: minor), keyName: Self.keyName(pitchClass: pitchClass, minor: minor))
-    }
-
-    // MARK: Loading
-
-    private func loadMono(_ url: URL) throws -> [Float] {
-        let file: AVAudioFile
-        do { file = try AVAudioFile(forReading: url) } catch { throw Error.unreadable(error.localizedDescription) }
-        let sourceRate = file.processingFormat.sampleRate
-        let total = Double(file.length) / sourceRate
-        let window = min(total, maxSeconds)
-        let start = max(0, (total - window) / 2)
-        file.framePosition = AVAudioFramePosition(start * sourceRate)
-        let wanted = AVAudioFrameCount(window * sourceRate)
-
-        guard let source = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: wanted),
-              let chunk = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: wanted) else {
-            throw Error.unreadable("could not allocate buffers")
-        }
-        while source.frameLength < wanted {
-            do { try file.read(into: chunk, frameCount: wanted - source.frameLength) } catch { break }
-            guard chunk.frameLength > 0, let dst = source.floatChannelData, let src = chunk.floatChannelData else { break }
-            for ch in 0..<Int(source.format.channelCount) {
-                dst[ch].advanced(by: Int(source.frameLength)).update(from: src[ch], count: Int(chunk.frameLength))
-            }
-            source.frameLength += chunk.frameLength
-        }
-
-        let target = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: Self.analysisRate, channels: 1, interleaved: false)!
-        guard let converter = AVAudioConverter(from: source.format, to: target) else { throw Error.unreadable("no converter") }
-        let capacity = AVAudioFrameCount(Double(source.frameLength) * target.sampleRate / source.format.sampleRate) + 64
-        guard let output = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: capacity) else { throw Error.unreadable("could not allocate output") }
-        final class Once: @unchecked Sendable { var consumed = false }
-        let once = Once()
-        var conversionError: NSError?
-        let status = converter.convert(to: output, error: &conversionError) { _, outStatus in
-            if once.consumed { outStatus.pointee = .endOfStream; return nil }
-            once.consumed = true
-            outStatus.pointee = .haveData
-            return source
-        }
-        if status == .error { throw Error.unreadable(conversionError?.localizedDescription ?? "conversion failed") }
-        return Array(UnsafeBufferPointer(start: output.floatChannelData![0], count: Int(output.frameLength)))
     }
 
     // MARK: STFT
