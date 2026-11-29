@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<PROPERTIES>
+  <VALUE name="DeviceLogEnable" val="0"/>
+  <VALUE name="VideoTFXActive" val="1,2,3,4,5,6,7,8"/>
+  <VALUE name="bridgeExportBeatGrid" val="1"/>
+  <VALUE name="bridgeImportedLibraryFile" val="/Users/x/Library/rekordbox/rekordbox/rekordbox.xml"/>
+  <VALUE name="hotCueAutoLoad" val="1"/>
+  <VALUE name="showRbXml" val="0"/>
+  <VALUE name="RekordboxXmlChecked" val="0"/>
+</PROPERTIES>
