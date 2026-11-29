@@ -25,6 +25,10 @@ public struct TrackAnalysis: Codable, Equatable, Sendable {
     public let camelot: String
     /// Musical name, e.g. "A minor".
     public let keyName: String
+    /// Hot cues found in the file; nil when they were not looked for.
+    public var cues: [HotCue]? = nil
+    /// Length of the file in seconds.
+    public var duration: Double? = nil
 
     public init(bpm: Int, camelot: String, keyName: String) {
         self.bpm = bpm
@@ -64,6 +68,10 @@ public struct Track: Codable, Equatable, Identifiable, Sendable {
     public var songName: String?
     /// The page the audio was downloaded from (the YouTube or SoundCloud address).
     public var sourceURL: String?
+    /// Hot cues found in the file: nil when never looked for, empty when looked for and none found.
+    public var cues: [HotCue]?
+    /// Length of the downloaded file in seconds.
+    public var duration: Double?
 
     public init(index: Int, query: String, start: Double? = nil, confidence: Confidence = .high) {
         self.id = UUID()
@@ -126,6 +134,8 @@ public struct Job: Codable, Equatable, Identifiable, Sendable {
     public var mix: MixState?
     /// How this job's files are named. nil means the standard `01 - Artist - Title`.
     public var fileNameFormat: FileNameFormat?
+    /// Whether hot cues are found for this job's downloads. nil (jobs from before hot cues) means no.
+    public var findsCues: Bool?
 
     public init(name: String, kind: JobKind, sourceURL: URL? = nil, tracks: [Track]) {
         self.id = UUID()
