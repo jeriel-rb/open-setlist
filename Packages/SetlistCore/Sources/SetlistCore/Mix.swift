@@ -17,7 +17,85 @@ public struct MixLane: Codable, Equatable, Sendable {
         self.kind = kind
     }
 
-    public var isEmpty: Bool { trackID == nil || derivedID == nil }
+    /// The pieces of stems the lane plays, in timeline order. Empty for a mix from before clips existed:
+    /// then `trackID`/`derivedID` name one stem played whole (see `clipsOrWhole`).
+    public var clips: [MixClip] = []
+
+    public var isEmpty: Bool { clips.isEmpty && (trackID == nil || derivedID == nil) }
+
+    /// The lane's clips, or one clip covering the whole stem for a lane set up before clips existed.
+    public func clipsOrWhole(stemLength: Double, barLength: Double) -> [MixClip] {
+        if !clips.isEmpty { return clips }
+        guard let trackID, let derivedID else { return [] }
+        return [MixClip(trackID: trackID, derivedID: derivedID, sourceStart: 0, length: stemLength, at: 0)]
+    }
+
+    /// Cuts the clip in two at a timeline bar. False when the bar is not inside the clip.
+    @discardableResult
+    public mutating func split(clipID: UUID, atBar bar: Double, barLength: Double, rate: Double) -> Bool {
+        guard let i = clips.firstIndex(where: { $0.id == clipID }) else { return false }
+        let clip = clips[i]
+        let timelineLength = clip.length / rate / barLength   // in bars
+        let offsetBars = bar - clip.at
+        guard offsetBars > 0, offsetBars < timelineLength else { return false }
+        let sourceOffset = offsetBars * barLength * rate
+        var first = clip
+        first.length = sourceOffset
+        var second = MixClip(trackID: clip.trackID, derivedID: clip.derivedID, sourceStart: clip.sourceStart + sourceOffset,
+                             length: clip.length - sourceOffset, at: bar)
+        second.id = UUID()
+        clips[i] = first
+        clips.insert(second, at: i + 1)
+        return true
+    }
+
+    /// Puts a copy of the clip right after it. Returns the copy.
+    @discardableResult
+    public mutating func duplicate(clipID: UUID, barLength: Double, rate: Double) -> MixClip? {
+        guard let i = clips.firstIndex(where: { $0.id == clipID }) else { return nil }
+        var copy = clips[i]
+        copy.id = UUID()
+        copy.at = clips[i].at + clips[i].length / rate / barLength
+        clips.insert(copy, at: i + 1)
+        sortClips()
+        return copy
+    }
+
+    /// Adds a copy of `clip` at a bar. Returns the copy.
+    @discardableResult
+    public mutating func paste(_ clip: MixClip, atBar bar: Double) -> MixClip {
+        var copy = clip
+        copy.id = UUID()
+        copy.at = bar
+        clips.append(copy)
+        sortClips()
+        return copy
+    }
+
+    public mutating func sortClips() {
+        clips.sort { $0.at < $1.at }
+    }
+}
+
+/// A stretch of one stem placed on the mix's timeline.
+public struct MixClip: Codable, Equatable, Identifiable, Sendable {
+    public var id: UUID
+    public var trackID: UUID
+    public var derivedID: UUID
+    /// Seconds into the stem the clip starts, and how many seconds of stem it plays.
+    public var sourceStart: Double
+    public var length: Double
+    /// The timeline bar the clip starts on.
+    public var at: Double
+
+    public init(trackID: UUID, derivedID: UUID, sourceStart: Double, length: Double, at: Double) {
+        self.id = UUID()
+        self.trackID = trackID
+        self.derivedID = derivedID
+        self.sourceStart = sourceStart
+        self.length = length
+        self.at = at
+    }
 }
 
 /// A mix a folder remembers: which stems play together, which song sets the tempo and key.
@@ -69,5 +147,28 @@ public enum MixPlan {
     /// A song's first beat: its Start cue, when it has cues.
     public static func firstBeat(of track: Track) -> Double {
         track.cues?.first { $0.slot == 0 }?.seconds ?? 0
+    }
+}
+
+public extension MixPlan {
+    /// Where and what a clip plays: the stem frames and the timeline second they start at.
+    struct ClipSchedule: Equatable, Sendable {
+        public let timelineStart: Double
+        public let startFrame: Int64
+        public let frameCount: Int64
+    }
+
+    /// The clip's schedule, when playback starts at timeline `from` (0 for a render). A clip that is
+    /// already over by `from` gets `frameCount` 0.
+    static func clipSchedule(_ clip: MixClip, barLength: Double, masterFirstBeat: Double, rate: Double, sampleRate: Double,
+                             from: Double = 0) -> ClipSchedule {
+        let start = masterFirstBeat + clip.at * barLength
+        let timelineLength = clip.length / rate
+        let skipTimeline = max(0, from - start)
+        let skipSource = skipTimeline * rate
+        let remaining = max(0, clip.length - skipSource)
+        return ClipSchedule(timelineStart: max(start, from),
+                            startFrame: Int64(((clip.sourceStart + skipSource) * sampleRate).rounded()),
+                            frameCount: skipTimeline >= timelineLength ? 0 : Int64((remaining * sampleRate).rounded()))
     }
 }

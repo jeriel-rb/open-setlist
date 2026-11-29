@@ -46,3 +46,88 @@ final class MixTests: XCTestCase {
         XCTAssertEqual(MixPlan.firstBeat(of: track), 0.156)
     }
 }
+
+final class MixClipTests: XCTestCase {
+    private func lane(with clips: [MixClip]) -> MixLane {
+        var lane = MixLane(kind: .vocals)
+        lane.clips = clips
+        return lane
+    }
+
+    func testOldLaneBecomesOneFullClip() {
+        var lane = MixLane(kind: .vocals)
+        lane.trackID = UUID(); lane.derivedID = UUID()
+        let clips = lane.clipsOrWhole(stemLength: 240, barLength: 2)
+        XCTAssertEqual(clips.count, 1)
+        XCTAssertEqual(clips[0].trackID, lane.trackID)
+        XCTAssertEqual(clips[0].sourceStart, 0)
+        XCTAssertEqual(clips[0].length, 240)
+        XCTAssertEqual(clips[0].at, 0)
+    }
+
+    func testSplitAtBar() {
+        let t = UUID(), d = UUID()
+        var lane = self.lane(with: [MixClip(trackID: t, derivedID: d, sourceStart: 10, length: 40, at: 4)])
+        let id = lane.clips[0].id
+        // The clip covers bars 4…24 at 2 s a bar; split at bar 8 → first 8 s, then the rest from source 18 s.
+        XCTAssertTrue(lane.split(clipID: id, atBar: 8, barLength: 2, rate: 1))
+        XCTAssertEqual(lane.clips.count, 2)
+        XCTAssertEqual(lane.clips[0].length, 8)
+        XCTAssertEqual(lane.clips[1].sourceStart, 18)
+        XCTAssertEqual(lane.clips[1].length, 32)
+        XCTAssertEqual(lane.clips[1].at, 8)
+        // Outside the clip: nothing happens.
+        XCTAssertFalse(lane.split(clipID: id, atBar: 30, barLength: 2, rate: 1))
+        XCTAssertEqual(lane.clips.count, 2)
+    }
+
+    func testSplitAccountsForRate() {
+        // At rate 0.5 the stem plays half speed: 8 bars of timeline (16 s) cover 8 s of source.
+        var lane = self.lane(with: [MixClip(trackID: UUID(), derivedID: UUID(), sourceStart: 0, length: 40, at: 0)])
+        XCTAssertTrue(lane.split(clipID: lane.clips[0].id, atBar: 8, barLength: 2, rate: 0.5))
+        XCTAssertEqual(lane.clips[0].length, 8)
+        XCTAssertEqual(lane.clips[1].sourceStart, 8)
+    }
+
+    func testDuplicateGoesRightAfter() {
+        var lane = self.lane(with: [MixClip(trackID: UUID(), derivedID: UUID(), sourceStart: 0, length: 16, at: 4)])
+        let copy = lane.duplicate(clipID: lane.clips[0].id, barLength: 2, rate: 1)
+        XCTAssertNotNil(copy)
+        XCTAssertEqual(lane.clips.count, 2)
+        XCTAssertEqual(lane.clips[1].at, 12)   // 16 s at 2 s a bar = 8 bars after bar 4
+        XCTAssertNotEqual(lane.clips[1].id, lane.clips[0].id)
+    }
+
+    func testPasteAtBarAndTimelineOrder() {
+        var lane = self.lane(with: [MixClip(trackID: UUID(), derivedID: UUID(), sourceStart: 0, length: 16, at: 20)])
+        let pasted = lane.paste(MixClip(trackID: UUID(), derivedID: UUID(), sourceStart: 5, length: 4, at: 99), atBar: 2)
+        XCTAssertEqual(lane.clips.map(\.at), [2, 20])
+        XCTAssertEqual(pasted.sourceStart, 5)
+        XCTAssertNotEqual(pasted.id, lane.clips[1].id)
+    }
+
+    func testClipSchedule() {
+        // Timeline bar 4 at 2 s a bar = 8 s; master first beat 0.5; the stem plays at rate 0.5 (half speed).
+        let clip = MixClip(trackID: UUID(), derivedID: UUID(), sourceStart: 10, length: 20, at: 4)
+        let s = MixPlan.clipSchedule(clip, barLength: 2, masterFirstBeat: 0.5, rate: 0.5, sampleRate: 100)
+        XCTAssertEqual(s.timelineStart, 8.5, accuracy: 1e-9)
+        XCTAssertEqual(s.startFrame, 1000)
+        XCTAssertEqual(s.frameCount, 2000)
+        // Playing from timeline 12.5 s: 4 s into the clip's timeline = 2 s of source at half speed.
+        let later = MixPlan.clipSchedule(clip, barLength: 2, masterFirstBeat: 0.5, rate: 0.5, sampleRate: 100, from: 12.5)
+        XCTAssertEqual(later.timelineStart, 12.5, accuracy: 1e-9)
+        XCTAssertEqual(later.startFrame, 1200)
+        XCTAssertEqual(later.frameCount, 1800)
+        // Already over at timeline 60 s: nothing to play.
+        XCTAssertEqual(MixPlan.clipSchedule(clip, barLength: 2, masterFirstBeat: 0.5, rate: 0.5, sampleRate: 100, from: 60).frameCount, 0)
+    }
+
+    func testClipsRoundTrip() throws {
+        var mix = Mix(name: "m", masterTrackID: nil)
+        var lane = mix.lane(.drums)
+        lane.clips = [MixClip(trackID: UUID(), derivedID: UUID(), sourceStart: 1, length: 2, at: 3)]
+        mix.setLane(lane)
+        let back = try JSONDecoder().decode(Mix.self, from: JSONEncoder().encode(mix))
+        XCTAssertEqual(back, mix)
+    }
+}
