@@ -66,6 +66,43 @@ final class CueDetectorTests: XCTestCase {
         XCTAssertEqual(try CueDetector().detect(file: tone, pattern: .standard, bpmHint: 0), [])
     }
 
+    func testSoundBeforeTheMusicDoesNotShiftTheBars() throws {
+        let bpm = 126.0, music = 3.0, bar = 240 / bpm
+        var seed: UInt64 = 42
+        let song = SyntheticSong.sample(bpm: bpm, firstBeat: music, bars: 48) { (8..<16).contains($0) || (24..<40).contains($0) }
+        let url = try audio.write(seconds: music + 48 * bar + 1, sampleRate: 22_050) { t in
+            seed = seed &* 6364136223846793005 &+ 1442695040888963407
+            let hiss = t >= 0.4 ? Float(Double(seed >> 33) / Double(1 << 31) - 0.5) * 0.06 : 0
+            return song(t) + hiss
+        }
+        let got = seconds(try CueDetector().detect(file: url, pattern: .standard, bpmHint: 126))
+        XCTAssertEqual(got[1] ?? -1, music + 8 * bar, accuracy: 0.010)
+        XCTAssertEqual(got[2] ?? -1, music + 16 * bar, accuracy: 0.010)
+        XCTAssertEqual(got[3] ?? -1, music + 24 * bar, accuracy: 0.010)
+        XCTAssertEqual(got[7] ?? -1, music + 40 * bar, accuracy: 0.010)
+        let start = try XCTUnwrap(got[0])
+        XCTAssertLessThanOrEqual(start, music + 0.010)
+        let barsBefore = (music - start) / bar
+        XCTAssertEqual(barsBefore, barsBefore.rounded(), accuracy: 0.01, "Start must fall on a bar line of the music")
+    }
+
+    func testBeatlessAudioGivesNoCues() throws {
+        var seed: UInt64 = 7
+        let url = try audio.write(seconds: 60, sampleRate: 22_050) { t in
+            seed = seed &* 6364136223846793005 &+ 1442695040888963407
+            let noise = Float(Double(seed >> 33) / Double(1 << 31) - 0.5)
+            let swell = Float(0.5 + 0.5 * sin(2 * .pi * 0.1 * t))
+            return noise * 0.3 * swell + Float(0.3 * sin(2 * .pi * 55 * t))
+        }
+        XCTAssertEqual(try CueDetector().detect(file: url, pattern: .standard, bpmHint: 120), [])
+    }
+
+    func testLongFilesAreSkipped() throws {
+        let url = try audio.write(seconds: 30, sampleRate: 22_050, SyntheticSong.sample(bpm: 126, firstBeat: 0.25, bars: 15) { _ in true })
+        XCTAssertFalse(try CueDetector().detect(file: url, pattern: .standard, bpmHint: 126).isEmpty)
+        XCTAssertEqual(try CueDetector(maxSeconds: 20).detect(file: url, pattern: .standard, bpmHint: 126), [])
+    }
+
     /// Runs on the two songs measured while designing this, when `SETLIST_CUE_REFERENCE_DIR` names the
     /// folder holding them. Cue bars must match the ones found then; the first-beat times are printed next
     /// to the ffmpeg-based ones (0.174 and 0.074), which shows how far the decoders disagree.

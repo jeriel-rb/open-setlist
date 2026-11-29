@@ -40,7 +40,8 @@ public struct BeatGrid: Equatable, Sendable {
         let hint = fold(bpmHint)
         let fps = 1 / hopSeconds
         let low = lowPass(samples, sampleRate: sampleRate)
-        let onsets = rises(frameRMS(low, sampleRate: sampleRate))
+        let bassRMS = frameRMS(low, sampleRate: sampleRate)
+        let onsets = rises(bassRMS)
         guard onsets.contains(where: { $0 > 0 }) else { return nil }
         let smooth = boxSmooth(onsets, radius: 2)
         let frameCount = Double(onsets.count)
@@ -60,13 +61,25 @@ public struct BeatGrid: Equatable, Sendable {
             return total
         }
 
+        // Search 1.5 BPM either side of the hint; when the best tempo sits near the edge, the hint was further
+        // off, so search again around it (up to twice).
         var best = (score: -Float.infinity, bpm: hint, phase: 0.0)
-        for tempo in stride(from: hint - 1.5, through: hint + 1.5, by: 0.05) {
-            for phase in stride(from: 0, to: 60 / tempo, by: 0.004) {
-                let s = score(smooth, bpm: tempo, phase: phase)
-                if s > best.score { best = (s, tempo, phase) }
+        var centre = hint
+        for _ in 0..<3 {
+            best.score = -.infinity
+            for tempo in stride(from: centre - 1.5, through: centre + 1.5, by: 0.05) {
+                for phase in stride(from: 0, to: 60 / tempo, by: 0.004) {
+                    let s = score(smooth, bpm: tempo, phase: phase)
+                    if s > best.score { best = (s, tempo, phase) }
+                }
             }
+            guard abs(best.bpm - centre) >= 1.25 else { break }
+            centre = best.bpm
         }
+        // A real beat lines up far better at one phase than at the others; noise and drones do not.
+        let phaseScores = stride(from: 0, to: 60 / best.bpm, by: 0.004).map { score(smooth, bpm: best.bpm, phase: $0) }.sorted()
+        let median = phaseScores[phaseScores.count / 2]
+        guard best.score > 0, median == 0 || best.score / median >= minimumBeatStrength else { return nil }
         let coarse = best
         best.score = -.infinity
         for tempo in stride(from: coarse.bpm - 0.06, through: coarse.bpm + 0.06, by: 0.005) {
@@ -101,7 +114,34 @@ public struct BeatGrid: Equatable, Sendable {
         let beat = 60 / best.bpm
         let phase = best.phase.truncatingRemainder(dividingBy: beat)
         let k = max(0, Int(ceil((firstSound - phase) / beat - 0.25)))
-        return BeatGrid(bpm: (best.bpm * 1000).rounded() / 1000, firstBeat: phase + Double(k) * beat)
+        let firstBeat = phase + Double(k) * beat
+        // Bars start on the beat where the song's big changes happen, which is not always the first beat
+        // with sound (a spoken intro, hiss or a riser can come first).
+        let shift = downbeatShift(bass: bassRMS, firstBeat: firstBeat, beat: beat, duration: Double(samples.count) / sampleRate)
+        return BeatGrid(bpm: (best.bpm * 1000).rounded() / 1000, firstBeat: firstBeat + Double(shift) * beat)
+    }
+
+    /// How much better the best phase must line up than the median one for there to be a beat at all.
+    static let minimumBeatStrength: Float = 1.5
+
+    /// The beat (0–3) after `firstBeat` on which bars should start: the one where the bass level changes
+    /// most from the beat before, summed over the song. 0 unless one clearly stands out.
+    static func downbeatShift(bass: [Float], firstBeat: Double, beat: Double, duration: Double) -> Int {
+        let fps = 1 / hopSeconds
+        var levels: [Float] = []
+        var t = firstBeat
+        while t + beat <= duration {
+            let from = max(0, Int(t * fps)), to = min(bass.count, Int((t + beat) * fps))
+            let mean = to > from ? bass[from..<to].reduce(0, +) / Float(to - from) : 0
+            levels.append(max(-100, 20 * log10f(max(mean, 1e-12))))
+            t += beat
+        }
+        guard levels.count >= 16 else { return 0 }
+        var steps = [Float](repeating: 0, count: 4)
+        for i in 1..<levels.count { steps[i % 4] += abs(levels[i] - levels[i - 1]) }
+        guard let best = steps.indices.max(by: { steps[$0] < steps[$1] }), best != 0 else { return 0 }
+        // Only move off the first beat when the other clearly wins: a flat song has no such beat.
+        return steps[best] >= 1.5 * steps[0] && steps[best] - steps[0] >= 6 ? best : 0
     }
 
     /// Mean bass level in dB of each full bar from the first beat, floored at −100 dB.

@@ -112,6 +112,9 @@ public enum RekordboxXML {
             case ">": out += "&gt;"
             case "\"": out += "&quot;"
             case "'": out += "&apos;"
+            // Control characters are not allowed in XML; one in a song name would make rekordbox reject
+            // the whole file.
+            case _ where character.unicodeScalars.allSatisfy({ $0.value < 0x20 }): continue
             default: out.append(character)
             }
         }

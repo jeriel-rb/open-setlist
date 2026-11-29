@@ -60,6 +60,12 @@ final class BeatGridTests: XCTestCase {
         XCTAssertEqual(grid.firstBeat, 0.300, accuracy: 0.008)
     }
 
+    func testHintTwoBPMOffStillFindsTheTempo() throws {
+        let samples = try load(bpm: 124.5, firstBeat: 0.300, bars: 32)
+        let grid = try XCTUnwrap(BeatGrid.estimate(samples: samples, sampleRate: 11_025, bpmHint: 127))
+        XCTAssertEqual(grid.bpm, 124.5, accuracy: 0.02)
+    }
+
     func testFoldsHalfTimeHint() throws {
         let samples = try load(bpm: 128, firstBeat: 0.200, bars: 32)
         let grid = try XCTUnwrap(BeatGrid.estimate(samples: samples, sampleRate: 11_025, bpmHint: 64))

@@ -69,4 +69,37 @@ final class RekordboxSettingsTests: XCTestCase {
     func testDefaultFileIsRekordboxSettings() {
         XCTAssertTrue(RekordboxSettings.defaultFile.path.hasSuffix("Library/Application Support/Pioneer/rekordbox6/rekordbox3.settings"))
     }
+
+    // Review fixes
+
+    func testSeveralValuesOnOneLineOnlyChangeTheNamedOnes() throws {
+        let text = #"<PROPERTIES><VALUE name="a" val="keep"/><VALUE name="bridgeImportedLibraryFile" val="/old.xml"/><VALUE name="showRbXml" val="0"/></PROPERTIES>"#
+        let after = try RekordboxSettings.connecting(text, to: xml)
+        XCTAssertTrue(after.contains(#"<VALUE name="a" val="keep"/>"#), after)
+        XCTAssertTrue(after.contains(#"<VALUE name="showRbXml" val="1"/>"#), after)
+        XCTAssertEqual(RekordboxSettings.importedLibrary(in: after), xml.path)
+    }
+
+    func testFirstBackupIsKept() throws {
+        let file = dir.appendingPathComponent("rekordbox3.settings")
+        let original = try fixtureText()
+        try original.write(to: file, atomically: true, encoding: .utf8)
+        try RekordboxSettings.connect(file: file, to: xml)
+        try RekordboxSettings.connect(file: file, to: URL(fileURLWithPath: "/Volumes/DJ/Setlist/rekordbox.xml"))
+        let backup = dir.appendingPathComponent("rekordbox3.settings.setlist-backup")
+        XCTAssertEqual(try String(contentsOf: backup, encoding: .utf8), original)
+    }
+
+    func testNumericCharacterReferencesAndAccentsCompareEqual() throws {
+        let accented = URL(fileURLWithPath: "/Users/José/Música/Setlist/rekordbox.xml")
+        // rekordbox (JUCE) writes non-ASCII as decimal character references, e.g. &#8217;.
+        let written = try RekordboxSettings.connecting(try fixtureText(), to: accented)
+        XCTAssertTrue(written.contains("Jos&#233;"), written)
+        let rewritten = written.replacingOccurrences(of: "&#233;", with: "&#xE9;")
+        XCTAssertEqual(RekordboxSettings.importedLibrary(in: rewritten)?.precomposedStringWithCanonicalMapping,
+                       accented.path.precomposedStringWithCanonicalMapping)
+        let file = dir.appendingPathComponent("rekordbox3.settings")
+        try rewritten.write(to: file, atomically: true, encoding: .utf8)
+        XCTAssertTrue(RekordboxSettings.isConnected(file: file, to: URL(fileURLWithPath: "/Users/Jose\u{301}/Mu\u{301}sica/Setlist/rekordbox.xml")))
+    }
 }

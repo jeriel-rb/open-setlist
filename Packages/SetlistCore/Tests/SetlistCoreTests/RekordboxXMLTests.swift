@@ -83,4 +83,11 @@ final class RekordboxXMLTests: XCTestCase {
         XCTAssertNoThrow(try RekordboxXML.write(ours, to: fresh))
         XCTAssertTrue(RekordboxXML.isSetlistFile(try String(contentsOf: fresh, encoding: .utf8)))
     }
+
+    func testControlCharactersAreLeftOut() {
+        let doc = RekordboxXML.document([RekordboxPlaylist(name: "set\u{0B}list", entries: [entry("A\u{01} - B\u{1F}", path: "/tmp/a.mp3")])])
+        XCTAssertFalse(doc.unicodeScalars.contains { $0.value < 0x20 && $0 != "\n" && $0 != "\t" && $0 != "\r" })
+        XCTAssertTrue(doc.contains(#"<NODE Name="setlist""#), doc)
+        assertParses(doc)
+    }
 }
