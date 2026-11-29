@@ -27,7 +27,7 @@ struct MixerView: View {
                 ContentUnavailableView("This folder is gone", systemImage: "questionmark.folder")
             }
         }
-        .frame(minWidth: 1040, minHeight: 520)
+        .frame(minWidth: 1040, minHeight: 680)
         .onAppear {
             guard let job else { return }
             mix = model.mix(for: job)
