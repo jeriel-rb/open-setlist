@@ -308,6 +308,25 @@ final class DownloaderTests: XCTestCase {
         XCTAssertEqual(finished.tracks[0].duration, 200)
     }
 
+    func testCuesSurviveWhenTempoAndKeyAreUnknown() async throws {
+        let runner = FakeRunner()
+        runner.fallback = { call in
+            let stem = call.arguments[call.arguments.firstIndex(of: "-o")! + 1].replacingOccurrences(of: ".%(ext)s", with: ".mp3")
+            return .ok(stem + "\n")
+        }
+        let store = JobStore(root: root)
+        var job = Job(name: "set", kind: .pasteList, tracks: [Track(index: 1, query: "A - B")])
+        _ = try store.directory(for: &job)
+        var cuesOnly = TrackAnalysis(bpm: 0, camelot: "", keyName: "")
+        cuesOnly.cues = [HotCue(slot: 0, name: "Start", seconds: 0.1, color: .green, mark: .start)]
+        let analysis = cuesOnly
+        let downloader = Downloader(runner: runner, locator: locator, analyzer: { _ in analysis })
+        let finished = await downloader.downloadAll(job: job, store: store) { _ in }
+        XCTAssertNil(finished.tracks[0].bpm)
+        XCTAssertNil(finished.tracks[0].key)
+        XCTAssertEqual(finished.tracks[0].cues?.count, 1)
+    }
+
     func testCueActivityText() async throws {
         let seen = LineCollector()
         _ = try await downloadOne(findsCues: true) { seen.append($0.activity ?? "-") }

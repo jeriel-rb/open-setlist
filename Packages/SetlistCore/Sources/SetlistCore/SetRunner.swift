@@ -294,9 +294,11 @@ public struct SetRunner: Sendable {
                 $0.activity = nil
                 $0.note = nil
                 if let analysis {
-                    $0.bpm = analysis.bpm
-                    $0.key = analysis.camelot
-                    $0.keyName = analysis.keyName
+                    if analysis.bpm > 0 {
+                        $0.bpm = analysis.bpm
+                        $0.key = analysis.camelot
+                        $0.keyName = analysis.keyName
+                    }
                     if let cues = analysis.cues { $0.cues = cues }
                     if let duration = analysis.duration { $0.duration = duration }
                 }

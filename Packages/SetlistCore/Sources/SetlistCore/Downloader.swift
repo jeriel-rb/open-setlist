@@ -354,9 +354,12 @@ private final class JobState: @unchecked Sendable {
     func setAnalysis(_ id: UUID, _ analysis: TrackAnalysis?) {
         lock.withLock {
             guard let i = _job.tracks.firstIndex(where: { $0.id == id }), let analysis else { return }
-            _job.tracks[i].bpm = analysis.bpm
-            _job.tracks[i].key = analysis.camelot
-            _job.tracks[i].keyName = analysis.keyName
+            // Cues can be found when the tempo and key could not be: a zero tempo is "unknown", not a tempo.
+            if analysis.bpm > 0 {
+                _job.tracks[i].bpm = analysis.bpm
+                _job.tracks[i].key = analysis.camelot
+                _job.tracks[i].keyName = analysis.keyName
+            }
             if let cues = analysis.cues { _job.tracks[i].cues = cues }
             if let duration = analysis.duration { _job.tracks[i].duration = duration }
         }

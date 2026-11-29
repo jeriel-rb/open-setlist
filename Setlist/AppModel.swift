@@ -235,6 +235,8 @@ final class AppModel {
             // CPU-heavy, so keep it off the cooperative pool's main lanes.
             var analysis = await Task.detached(priority: .utility) { try? AudioAnalyzer().analyze(file: url) }.value
             if let found = analysis { try? await ffmpeg.writeTags(file: url, bpm: found.bpm, key: found.id3Key) }
+            // No tempo or key is not the end: hot cues and the length are still worth having.
+            if analysis == nil, findsCues { analysis = TrackAnalysis(bpm: 0, camelot: "", keyName: "") }
             if findsCues {
                 // A song whose cues cannot be found still downloads; its pads just stay empty.
                 let hint = analysis?.bpm
@@ -1223,6 +1225,9 @@ final class AppModel {
     /// when it quits, and quitting it is left to the person using it.
     func connectRekordbox() -> RekordboxConnectResult {
         guard !isRekordboxRunning else { return .rekordboxRunning }
+        if let existing = try? String(contentsOf: rekordboxXMLURL, encoding: .utf8), !RekordboxXML.isSetlistFile(existing) {
+            return .failed("There is already a rekordbox.xml in your Setlist folder that Setlist did not make. Move it away, then connect again.")
+        }
         do {
             try FileManager.default.createDirectory(at: outputRoot, withIntermediateDirectories: true)
             try RekordboxSettings.connect(file: rekordboxSettingsFile, to: rekordboxXMLURL)
@@ -1276,7 +1281,10 @@ final class AppModel {
                 })
             }
             do {
-                try RekordboxXML.write(RekordboxXML.document(playlists), to: url)
+                let document = RekordboxXML.document(playlists)
+                // Every activation syncs; an unchanged file is not rewritten.
+                if let existing = try? String(contentsOf: url, encoding: .utf8), existing == document { return }
+                try RekordboxXML.write(document, to: url)
             } catch RekordboxXML.Error.foreignFile {
                 await MainActor.run {
                     self?.errorMessage = "There is already a rekordbox.xml in your Setlist folder that Setlist did not make. Move it away to use the rekordbox connection."
@@ -1445,14 +1453,22 @@ final class AppModel {
             alert.messageText = jobs.count == 1 ? "Move your folder to the new place?" : "Move your \(jobs.count) folders to the new place?"
             var info = "They go into \(newRoot.tildePath). Folders you leave behind stay where they are and no longer show here."
             if isRekordboxConnected {
-                info += " Songs already imported into rekordbox will show as missing there (use Relocate), and rekordbox needs to be reconnected."
+                info += " Either way rekordbox has to be connected again afterwards; songs you already imported into rekordbox will show as missing there until you use its Relocate."
             }
             alert.informativeText = info
             alert.addButton(withTitle: "Move")
             alert.addButton(withTitle: "Leave Them")
-            move = alert.runModal() == .alertFirstButtonReturn
+            alert.addButton(withTitle: "Cancel")
+            switch alert.runModal() {
+            case .alertFirstButtonReturn: move = true
+            case .alertSecondButtonReturn: move = false
+            default: return
+            }
         }
+        let wasConnected = isRekordboxConnected
         setLibraryRoot(picked, moveExisting: move)
+        // The old rekordbox.xml stays where it was; offer to point rekordbox at the new one right away.
+        if wasConnected { showConnectRekordbox = true }
     }
 
     /// Makes `picked` (or a Setlist folder inside it) the Setlist folder, moving the job folders there when

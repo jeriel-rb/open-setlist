@@ -9,6 +9,8 @@ struct OnboardingView: View {
     @State private var forward = true
     @State private var findCuesForExisting = false
     @State private var connecting = false
+    /// Counted once: it reads every song's file.
+    @State private var songsWithFiles = 0
 
     init() {
         #if DEBUG
@@ -52,6 +54,7 @@ struct OnboardingView: View {
         .frame(width: 760, height: 690)
         .interactiveDismissDisabled()
         .sheet(isPresented: $connecting) { ConnectRekordboxSheet() }
+        .onAppear { songsWithFiles = model.songsWithFiles }
     }
 
     private var primaryTitle: String {
@@ -110,8 +113,8 @@ struct OnboardingView: View {
                         "Setlist marks where each song changes, like the start, the build-up and the drop, on pads A to H, ready for rekordbox.")
                 VStack(alignment: .leading, spacing: 8) {
                     Toggle("Add hot cues to every download", isOn: $model.hotCuesByDefault)
-                    if model.isExistingUser, model.songsWithFiles > 0 {
-                        Toggle("Also find hot cues for the \(model.songsWithFiles) songs you already have", isOn: $findCuesForExisting)
+                    if model.isExistingUser, songsWithFiles > 0 {
+                        Toggle("Also find hot cues for the \(songsWithFiles) songs you already have", isOn: $findCuesForExisting)
                     }
                 }
                 .toggleStyle(.checkbox)
