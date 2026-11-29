@@ -58,7 +58,7 @@ final class HotCueModelTests: XCTestCase {
         var job = Job(name: "x", kind: .link, tracks: [])
         XCTAssertEqual(job.displayIcon, "link")
         XCTAssertEqual(Job(name: "x", kind: .pasteList, tracks: []).displayIcon, "text.alignleft")
-        XCTAssertEqual(Job(name: "x", kind: .youtubeSet, tracks: []).displayIcon, "play.rectangle")
+        XCTAssertEqual(Job(name: "x", kind: .youtubeSet, tracks: []).displayIcon, "brand-youtube")
         job.icon = "flame"
         let data = try JSONEncoder().encode(job)
         XCTAssertEqual(try JSONDecoder().decode(Job.self, from: data).displayIcon, "flame")

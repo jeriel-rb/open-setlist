@@ -78,7 +78,15 @@ struct OnboardingView: View {
             case .welcome:
                 LoopingVideo(name: "welcome", stillAt: 6.5)
                 heading("Turn a tracklist into a folder of songs",
-                        "Paste a tracklist, YouTube, SoundCloud or Spotify links, or one YouTube mix. Setlist finds every song and saves it as a numbered MP3, with its tempo, key and hot cues.")
+                        "Paste a tracklist, some links, or one YouTube mix. Setlist finds every song and saves it as a numbered MP3, with its tempo, key and hot cues.")
+                HStack(spacing: 18) {
+                    Text("Works with").foregroundStyle(.secondary)
+                    ForEach(["youtube", "soundcloud", "spotify"], id: \.self) { name in
+                        Label { Text(name == "youtube" ? "YouTube" : name == "soundcloud" ? "SoundCloud" : "Spotify") } icon: { JobIcon(name: "brand-" + name) }
+                    }
+                }
+                .font(.title3)
+                .padding(.top, 14)
 
             case .folder:
                 FolderStage(path: model.outputRoot.tildePath)
@@ -220,7 +228,7 @@ private struct ReadyStage: View {
     private let tabs: [(String, String, String)] = [
         ("text.alignleft", "Text", "Paste a tracklist"),
         ("link", "Link", "Paste YouTube, SoundCloud or Spotify links, or a whole playlist"),
-        ("play.rectangle", "YouTube Set", "Paste one YouTube mix and Setlist names its songs"),
+        ("brand-youtube", "YouTube Set", "Paste one YouTube mix and Setlist names its songs"),
     ]
 
     var body: some View {
@@ -228,8 +236,10 @@ private struct ReadyStage: View {
             HStack(spacing: 14) {
             ForEach(Array(tabs.enumerated()), id: \.offset) { i, tab in
                 VStack(alignment: .leading, spacing: 10) {
-                    Image(systemName: tab.0)
+                    JobIcon(name: tab.0)
                         .font(.system(size: 26, weight: .semibold))
+                        .scaleEffect(tab.0.hasPrefix("brand-") ? 1.9 : 1, anchor: .leading)
+                        .frame(height: 30, alignment: .leading)
                         .foregroundStyle(Color(red: 0.62, green: 0.58, blue: 1))
                     Text(tab.1).font(.title3.weight(.bold)).foregroundStyle(.white)
                     Text(tab.2).foregroundStyle(.white.opacity(0.7)).fixedSize(horizontal: false, vertical: true)

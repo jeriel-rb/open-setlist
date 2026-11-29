@@ -246,13 +246,14 @@ public extension Job {
         switch kind {
         case .pasteList: "text.alignleft"
         case .link: "link"
-        case .youtubeSet: "play.rectangle"
+        case .youtubeSet: "brand-youtube"
         }
     }
 
-    /// Icons a folder can be given from its menu, the kind icons first.
+    /// Icons a folder can be given from its menu, the kind icons first. A `brand-` name is an image in the
+    /// app's asset catalog; the rest are SF Symbols.
     static let iconChoices: [String] = [
-        "text.alignleft", "link", "play.rectangle", "music.note.list", "flame", "star", "heart", "bolt",
+        "text.alignleft", "link", "brand-youtube", "brand-soundcloud", "brand-spotify", "music.note.list", "flame", "star", "heart", "bolt",
         "sparkles", "moon.stars", "sun.max", "headphones", "mic", "guitars", "waveform", "party.popper",
     ]
 

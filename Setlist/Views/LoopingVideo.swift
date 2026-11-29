@@ -85,22 +85,33 @@ final class LoopingPlayerView: NSView {
 
 /// The three things to do in rekordbox, in order. Shared by the welcome, the guide and Settings.
 struct RekordboxSteps: View {
+    @Environment(AppModel.self) private var model
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            step(1, "Click **<>** (rekordbox xml) in rekordbox's sidebar.")
-            step(2, "Press **refresh** to see your newest downloads.")
-            step(3, "Right-click a folder → **Import Playlist**. Or drag songs onto your own playlists.")
+            step(1, "Connect rekordbox, once (Settings → rekordbox).", done: model.isRekordboxConnected)
+            step(2, "Click **<>** (rekordbox xml) in rekordbox's sidebar.")
+            step(3, "Press **refresh** to see your newest downloads.")
+            step(4, "Right-click a folder → **Import Playlist**. Or drag songs onto your own playlists.")
         }
     }
 
-    private func step(_ number: Int, _ text: LocalizedStringKey) -> some View {
+    private func step(_ number: Int, _ text: LocalizedStringKey, done: Bool = false) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Text("\(number)")
-                .font(.callout.weight(.bold).monospacedDigit())
-                .foregroundStyle(.white)
-                .frame(width: 24, height: 24)
-                .background(Circle().fill(Color.accentColor))
+            if done {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.title3)
+                    .foregroundStyle(.green)
+                    .frame(width: 24, height: 24)
+            } else {
+                Text("\(number)")
+                    .font(.callout.weight(.bold).monospacedDigit())
+                    .foregroundStyle(.white)
+                    .frame(width: 24, height: 24)
+                    .background(Circle().fill(Color.accentColor))
+            }
             Text(text)
+                .foregroundStyle(done ? .secondary : .primary)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }

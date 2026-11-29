@@ -16,7 +16,7 @@ struct SidebarView: View {
                     .tag(SidebarItem.text)
                 Label("Link", systemImage: "link")
                     .tag(SidebarItem.link)
-                Label("YouTube Set", systemImage: "waveform.badge.magnifyingglass")
+                Label { Text("YouTube Set") } icon: { JobIcon(name: "brand-youtube") }
                     .tag(SidebarItem.youtubeSet)
             }
             Section("History") {
@@ -31,11 +31,16 @@ struct SidebarView: View {
                         renamingID = nil
                     }
                     .tag(SidebarItem.job(job.id))
+                    // The folder songs are being added to stays marked while the Text or Link screen is open.
+                    .listRowBackground(model.draftTarget == job.id || model.linkTarget == job.id
+                                       ? Color.accentColor.opacity(0.14) : nil)
                     .contextMenu {
                         Button("Rename") { renamingID = job.id }
                         Menu("Icon") {
                             Picker("Icon", selection: Binding(get: { job.displayIcon }, set: { model.setIcon($0, of: job) })) {
-                                ForEach(Job.iconChoices, id: \.self) { Label($0.replacingOccurrences(of: ".", with: " "), systemImage: $0).tag($0) }
+                                ForEach(Job.iconChoices, id: \.self) { name in
+                                    Label { Text(JobIcon.label(name)) } icon: { JobIcon(name: name) }.tag(name)
+                                }
                             }
                             .pickerStyle(.inline)
                             .labelsHidden()

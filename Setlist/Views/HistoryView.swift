@@ -18,7 +18,7 @@ struct HistoryRow: View {
 
     var body: some View {
         HStack {
-            Image(systemName: job.displayIcon)
+            JobIcon(name: job.displayIcon)
                 .foregroundStyle(.secondary)
                 .frame(width: 18)
             VStack(alignment: .leading, spacing: 2) {

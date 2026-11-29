@@ -7,6 +7,7 @@ struct PasteListView: View {
     var body: some View {
         @Bindable var model = model
         VStack(alignment: .leading, spacing: 12) {
+            AddingToBanner(target: $model.draftTarget)
             DraftHeader(title: "Paste a tracklist",
                         detail: "One song per line. Timestamps, numbering and headers are removed for you. Links are downloaded directly.")
 

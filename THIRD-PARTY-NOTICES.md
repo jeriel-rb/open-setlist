@@ -16,3 +16,7 @@ https://www.gnu.org/licenses/gpl-3.0.html, https://www.gnu.org/licenses/lgpl-2.1
 https://unlicense.org.
 
 ShazamKit is part of macOS and is not included in the download.
+
+## Brand icons (Setlist/Assets.xcassets/brand-*)
+
+YouTube, SoundCloud and Spotify marks from Simple Icons (https://simpleicons.org), CC0 1.0. The marks belong to their owners and are shown only to say which services Setlist works with.

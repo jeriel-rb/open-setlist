@@ -49,6 +49,48 @@ struct DraftHeader: View {
 }
 
 /// Folder name field and the Download button under a draft's track table.
+/// An icon by name: a `brand-…` image from the asset catalog, or an SF Symbol.
+struct JobIcon: View {
+    let name: String
+
+    var body: some View {
+        if name.hasPrefix("brand-") {
+            Image(name)
+                .resizable()
+                .renderingMode(.template)
+                .scaledToFit()
+                .frame(width: 15, height: 15)
+        } else {
+            Image(systemName: name)
+        }
+    }
+
+    static func label(_ name: String) -> String {
+        name.replacingOccurrences(of: "brand-", with: "").replacingOccurrences(of: ".", with: " ").capitalized
+    }
+}
+
+/// Shown on the Text and Link screens while they add songs to a folder that already exists.
+struct AddingToBanner: View {
+    @Environment(AppModel.self) private var model
+    @Binding var target: UUID?
+
+    var body: some View {
+        if let id = target, let job = model.job(id: id) {
+            HStack(spacing: 10) {
+                JobIcon(name: job.displayIcon)
+                Text("Adding songs to **\(job.name)**")
+                Spacer()
+                Button("Cancel") { target = nil }
+                    .controlSize(.small)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+        }
+    }
+}
+
 struct DownloadBar: View {
     @Environment(AppModel.self) private var model
     let namePlaceholder: String
