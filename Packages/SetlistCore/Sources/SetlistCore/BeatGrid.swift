@@ -39,9 +39,8 @@ public struct BeatGrid: Equatable, Sendable {
         guard bpmHint > 0, samples.count > Int(sampleRate) else { return nil }
         let hint = fold(bpmHint)
         let fps = 1 / hopSeconds
-        let bass = frameRMS(lowPass(samples, sampleRate: sampleRate), sampleRate: sampleRate)
-        var onsets = [Float](repeating: 0, count: bass.count)
-        for i in 1..<bass.count { onsets[i] = max(0, bass[i] - bass[i - 1]) }
+        let low = lowPass(samples, sampleRate: sampleRate)
+        let onsets = rises(frameRMS(low, sampleRate: sampleRate))
         guard onsets.contains(where: { $0 > 0 }) else { return nil }
         let smooth = boxSmooth(onsets, radius: 2)
         let frameCount = Double(onsets.count)
@@ -75,6 +74,22 @@ public struct BeatGrid: Equatable, Sendable {
                 let s = score(onsets, bpm: tempo, phase: phase)
                 if s > best.score { best = (s, tempo, phase) }
             }
+        }
+
+        // The bass says which beat it is, but a kick's low end builds up after its attack. Move the phase
+        // back to where the sound above the bass starts, looking no further than 80 ms (well short of
+        // an off-beat hi-hat).
+        var high = [Float](repeating: 0, count: samples.count)
+        vDSP_vsub(low, 1, samples, 1, &high, 1, vDSP_Length(samples.count))
+        let attacks = rises(frameRMS(high, sampleRate: sampleRate))
+        if attacks.contains(where: { $0 > 0 }) {
+            let bassPhase = best.phase
+            var sharpest = (score: -Float.infinity, phase: bassPhase)
+            for phase in stride(from: bassPhase - 0.080, through: bassPhase + 0.010, by: 0.0005) where phase >= 0 {
+                let s = score(attacks, bpm: best.bpm, phase: phase)
+                if s > sharpest.score { sharpest = (s, phase) }
+            }
+            best.phase = sharpest.phase
         }
 
         // The first beat is the first grid beat at (or a quarter beat before) the first sound.
@@ -146,6 +161,13 @@ public struct BeatGrid: Equatable, Sendable {
             rms[frame] = Float(((prefix[to] - prefix[from]) / Double(to - from)).squareRoot())
         }
         return rms
+    }
+
+    /// How much each frame rose over the one before; falls count as zero.
+    private static func rises(_ values: [Float]) -> [Float] {
+        var out = [Float](repeating: 0, count: values.count)
+        for i in values.indices.dropFirst() { out[i] = max(0, values[i] - values[i - 1]) }
+        return out
     }
 
     private static func boxSmooth(_ values: [Float], radius: Int) -> [Float] {

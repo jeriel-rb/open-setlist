@@ -91,3 +91,25 @@ public struct HotCue: Codable, Equatable, Sendable {
         self.mark = mark
     }
 }
+
+extension CuePattern {
+    /// The pads' cues for a song with these sections, on this grid. A pad whose place the song does not
+    /// have (no second drop, say), or that falls outside the song's `barCount` bars, is left out.
+    public func cues(for sections: TrackSections, grid: BeatGrid, barCount: Int) -> [HotCue] {
+        func element(_ list: [Int], _ n: Int) -> Int? { n >= 1 && n <= list.count ? list[n - 1] : nil }
+        return pads.enumerated().compactMap { slot, pad -> HotCue? in
+            let bar: Int?
+            switch pad.mark {
+            case .start: bar = 0
+            case .firstGroove: bar = sections.firstGroove
+            case let .drop(n): bar = element(sections.drops, n)
+            case let .breakdown(n): bar = element(sections.breakdowns, n)
+            case let .beforeDrop(n, bars): bar = element(sections.drops, n).map { $0 - bars }
+            case .outro: bar = sections.outro
+            case .nothing: bar = nil
+            }
+            guard let bar, bar >= 0, bar < barCount else { return nil }
+            return HotCue(slot: slot, name: pad.name, seconds: grid.time(ofBar: bar), color: pad.color, mark: pad.mark)
+        }
+    }
+}
