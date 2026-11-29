@@ -140,6 +140,8 @@ public struct Job: Codable, Equatable, Identifiable, Sendable {
     public var findsCues: Bool?
     /// The SF Symbol shown in the sidebar; nil means the one for the job's kind.
     public var icon: String?
+    /// Mixes made in this folder's mixer.
+    public var mixes: [Mix]?
 
     public init(name: String, kind: JobKind, sourceURL: URL? = nil, tracks: [Track]) {
         self.id = UUID()
