@@ -60,6 +60,27 @@ final class LibraryMixTests: XCTestCase {
         XCTAssertFalse(back.followsTempo)
     }
 
+    func testSoloLetsOnlyTheSoloedTracksPlay() throws {
+        var mix = Mix(name: "m")
+        mix.lanes = ["A", "B", "C"].map { MixLane(name: $0) }
+        // Nothing soloed: every track that is not muted plays.
+        mix.lanes[2].muted = true
+        XCTAssertEqual(mix.lanes.map(mix.isAudible), [true, true, false])
+        // Solo B: only B plays; A and C keep their own mute as it was.
+        mix.lanes[1].soloed = true
+        XCTAssertEqual(mix.lanes.map(mix.isAudible), [false, true, false])
+        XCTAssertFalse(mix.lanes[0].muted)
+        // Solo C too: a muted track stays quiet even when soloed.
+        mix.lanes[2].soloed = true
+        XCTAssertEqual(mix.lanes.map(mix.isAudible), [false, true, false])
+        mix.lanes[2].muted = false
+        XCTAssertEqual(mix.lanes.map(mix.isAudible), [false, true, true])
+        // Saved with the mix; lanes from before solo existed are not soloed.
+        let back = try JSONDecoder().decode(Mix.self, from: JSONEncoder().encode(mix))
+        XCTAssertTrue(back.lanes[1].soloed)
+        XCTAssertFalse(try decode(MixLane.self, #"{"kind":"bass","clips":[]}"#).soloed)
+    }
+
     func testFreeLanesAndWholeSongClipsRoundTrip() throws {
         var mix = Mix(name: "Set", bpm: 126, key: "8A")
         XCTAssertEqual(mix.lanes, [])

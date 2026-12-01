@@ -52,8 +52,8 @@ extension MixerView {
                     exportName = mix.name
                     exporting = true
                 }
-                .disabled(!mix.lanes.contains { lane in !lane.muted && lane.clips.contains { !$0.muted } })
-                .help("Render the mix to a new MP3 in the Mixes folder. The songs and stems it uses stay as they are.")
+                .disabled(!mix.lanes.contains { lane in mix.isAudible(lane) && lane.clips.contains { !$0.muted } })
+                .help("Render what you hear to a new MP3 in the Mixes folder (muted tracks, and with solo on the tracks not soloed, are left out). The songs and stems it uses stay as they are.")
             }
         }
         .padding(.horizontal, 12)

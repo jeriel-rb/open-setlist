@@ -103,6 +103,8 @@ struct TimelineLane: View {
                      },
                      menu: menu(clip))
                 .frame(width: CGFloat(right - left), height: MixerStyle.laneHeight - 2)
+                // A track that is not heard (muted, or not soloed while another is) is drawn faded.
+                .opacity(mix.isAudible(lane) ? 1 : 0.4)
                 .offset(x: CGFloat(left - scrollX), y: 1)
                 .help(source.map { "\($0.name)\n\($0.job.name)" } ?? "The file of this clip is no longer in its folder.")
         }

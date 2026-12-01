@@ -153,7 +153,7 @@ extension AppModel {
                 guard let source = source(of: clip) else { return nil }
                 let m = match(clip, source, in: mix)
                 return .init(laneID: lane.id, clip: clip, file: source.file, rate: m.rate, semitones: m.semitones,
-                             gain: lane.gain, muted: lane.muted, clipMuted: clip.muted, offset: offset)
+                             gain: lane.gain, muted: !mix.isAudible(lane), clipMuted: clip.muted, offset: offset)
             }
         }
     }

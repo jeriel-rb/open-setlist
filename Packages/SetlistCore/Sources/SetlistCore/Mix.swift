@@ -14,6 +14,8 @@ public struct MixLane: Codable, Equatable, Identifiable, Sendable {
     /// 0…1.5; 1 is the audio as it is.
     public var gain: Double = 1
     public var muted = false
+    /// Soloed: while any track is, only soloed ones play (see `Mix.isAudible`). Each keeps its own mute.
+    public var soloed = false
     /// Whole bars the lane is moved later (or earlier when negative), on top of the first-beat line-up.
     public var nudgeBars = 0
     public var nudgeMilliseconds = 0
@@ -33,7 +35,7 @@ public struct MixLane: Codable, Equatable, Identifiable, Sendable {
     public var waitingFor: UUID?
 
     enum CodingKeys: String, CodingKey {
-        case id, name, kind, trackID, derivedID, gain, muted, nudgeBars, nudgeMilliseconds, clips, waitingFor
+        case id, name, kind, trackID, derivedID, gain, muted, soloed, nudgeBars, nudgeMilliseconds, clips, waitingFor
     }
 
     /// Lanes saved before lanes had ids and names get them here.
@@ -46,6 +48,7 @@ public struct MixLane: Codable, Equatable, Identifiable, Sendable {
         derivedID = try c.decodeIfPresent(UUID.self, forKey: .derivedID)
         gain = try c.decodeIfPresent(Double.self, forKey: .gain) ?? 1
         muted = try c.decodeIfPresent(Bool.self, forKey: .muted) ?? false
+        soloed = try c.decodeIfPresent(Bool.self, forKey: .soloed) ?? false
         nudgeBars = try c.decodeIfPresent(Int.self, forKey: .nudgeBars) ?? 0
         nudgeMilliseconds = try c.decodeIfPresent(Int.self, forKey: .nudgeMilliseconds) ?? 0
         clips = try c.decodeIfPresent([MixClip].self, forKey: .clips) ?? []
@@ -195,6 +198,11 @@ public extension Mix {
     func match(_ clip: MixClip, sourceBPM: Int?, sourceKey: String?) -> (rate: Double, semitones: Int) {
         (clip.followsTempo ? MixPlan.rate(sourceBPM: sourceBPM, masterBPM: bpm) : 1,
          MixPlan.semitones(sourceKey: sourceKey, masterKey: clip.key ?? key))
+    }
+
+    /// Whether a track is heard, as in any DAW: not muted, and soloed whenever some track is.
+    func isAudible(_ lane: MixLane) -> Bool {
+        !lane.muted && (lane.soloed || !lanes.contains(where: \.soloed))
     }
 
     /// The key a clip is heard in: its own pick, else the mix's, else the song's own.

@@ -1,18 +1,20 @@
 import SetlistCore
 import SwiftUI
 
-/// A track's header, Audacity-style but leaner (no pan, no mute or solo buttons): a colour mark, the name,
-/// a "…" menu, the song's tempo and key, and the volume. Dragging the name or the info line up or down
-/// moves the track; the menu has Move Up and Move Down too.
+/// A track's header, Audacity-style without pan or effects: a colour mark, the name, a "…" menu, the song's
+/// tempo and key, the volume, and M (mute) and S (solo: only soloed tracks play). Dragging the name or the
+/// info line up or down moves the track; the menu has Move Up and Move Down too.
 struct TrackHeaderView<Info: View>: View {
     let title: String
     let color: Color
     let isSelected: Bool
     let isMuted: Bool
+    let isSoloed: Bool
     @Binding var gain: Double
     /// Called when a volume drag ends, to save it once.
     let onGainCommitted: () -> Void
     let onToggleMute: () -> Void
+    let onToggleSolo: () -> Void
     /// nil when the track cannot move that way.
     let onMoveUp: (() -> Void)?
     let onMoveDown: (() -> Void)?
@@ -33,8 +35,6 @@ struct TrackHeaderView<Info: View>: View {
                         .help(title)
                     Spacer(minLength: 0)
                     Menu {
-                        Button(isMuted ? "Unmute Track" : "Mute Track", action: onToggleMute)
-                        Divider()
                         Button("Move Up") { onMoveUp?() }.disabled(onMoveUp == nil)
                         Button("Move Down") { onMoveDown?() }.disabled(onMoveDown == nil)
                         Divider()
@@ -55,15 +55,16 @@ struct TrackHeaderView<Info: View>: View {
             .help("Drag up or down to move the track.")
 
             HStack(spacing: 6) {
-                Image(systemName: isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                    .font(.caption)
-                    .foregroundStyle(isMuted ? .orange : .secondary)
-                    .frame(width: 16)
                 Slider(value: $gain, in: 0...1.5) { editing in
                     if !editing { onGainCommitted() }
                 }
                 .controlSize(.small)
                 .tint(color)
+                TrackToggle(letter: "M", isOn: isMuted, onColor: Color(red: 0.58, green: 0.45, blue: 0.96),
+                            help: isMuted ? "Unmute this track" : "Mute this track", action: onToggleMute)
+                TrackToggle(letter: "S", isOn: isSoloed, onColor: Color(red: 0.96, green: 0.78, blue: 0.30),
+                            help: isSoloed ? "Stop soloing this track" : "Solo: play only this track (and any other soloed ones)",
+                            action: onToggleSolo)
             }
             Spacer(minLength: 0)
         }
@@ -73,6 +74,27 @@ struct TrackHeaderView<Info: View>: View {
         .background(MixerStyle.panel)
         .overlay(alignment: .bottom) { Rectangle().fill(MixerStyle.separator).frame(height: 1) }
         .overlay { if isSelected { Rectangle().strokeBorder(color.opacity(0.8), lineWidth: 1.5) } }
+    }
+}
+
+/// A track's M or S button, as in Audacity: lit in its colour when on.
+struct TrackToggle: View {
+    let letter: String
+    let isOn: Bool
+    let onColor: Color
+    let help: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(letter)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(isOn ? Color.black.opacity(0.85) : Color.secondary)
+                .frame(width: 22, height: 20)
+                .background(RoundedRectangle(cornerRadius: 4).fill(isOn ? onColor : Color.white.opacity(0.1)))
+        }
+        .buttonStyle(.plain)
+        .help(help)
     }
 }
 

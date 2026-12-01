@@ -11,14 +11,19 @@ extension MixerView {
             color: color,
             isSelected: lane.clips.contains { $0.id == selectedClip },
             isMuted: lane.muted,
+            isSoloed: lane.soloed,
             gain: Binding(get: { lane.gain }, set: { value in
                 updateLane(lane.id, undo: false, save: false) { $0.gain = value }
-                engine.setGain(value, muted: lane.muted, forLane: lane.id)
+                engine.setGain(value, muted: !mix.isAudible(lane), forLane: lane.id)
             }),
             onGainCommitted: { if let current = self.mix { model.saveMix(current) } },
             onToggleMute: {
                 updateLane(lane.id, undo: false) { $0.muted.toggle() }
-                engine.setGain(lane.gain, muted: !lane.muted, forLane: lane.id)
+                applyAudibility()
+            },
+            onToggleSolo: {
+                updateLane(lane.id, undo: false) { $0.soloed.toggle() }
+                applyAudibility()
             },
             onMoveUp: index > 0 ? { edit { $0.moveLane(from: index, to: index - 1) } } : nil,
             onMoveDown: index < mix.lanes.count - 1 ? { edit { $0.moveLane(from: index, to: index + 1) } } : nil,
@@ -33,6 +38,12 @@ extension MixerView {
                 Text("Stem on its way").font(.caption).foregroundStyle(.secondary)
             }
         }
+    }
+
+    /// After a mute or solo changes: every track's volume in the engine, at once, without restarting.
+    func applyAudibility() {
+        guard let mix else { return }
+        for lane in mix.lanes { engine.setGain(lane.gain, muted: !mix.isAudible(lane), forLane: lane.id) }
     }
 
     /// A track's title. Tracks from before titles named their song ("Vocals") show "[Vocals] <song>", from
