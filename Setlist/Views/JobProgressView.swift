@@ -5,6 +5,7 @@ struct JobProgressView: View {
     @Environment(AppModel.self) private var model
     @Environment(Player.self) private var player
     @Environment(\.undoManager) private var undoManager
+    @Environment(\.openWindow) private var openWindow
     let job: Job
     @State private var selectedTracks = Set<TrackRow.ID>()
     /// Songs whose stems and copies are folded away. They start open.
@@ -199,7 +200,10 @@ struct JobProgressView: View {
                 }
                 .width(84)
             } rows: {
-                ForEach(rows) { TableRow($0) }
+                // A downloaded song or a finished stem can be dragged into the mixer window.
+                ForEach(rows) { row in
+                    TableRow(row).itemProvider { mixProvider(for: row) }
+                }
             }
             .tableStyle(.inset(alternatesRowBackgrounds: true))
             // Double-click (the primary action) previews a downloaded song in the mini player.
@@ -366,8 +370,8 @@ struct JobProgressView: View {
         return .handled
     }
 
-    /// Puts the songs and stems on lanes of their own in the open mix (a new one when there is none),
-    /// one after another from bar 0, and opens the mixer.
+    /// Puts the songs and stems on lanes of their own in the mix open in the mixer window (a new one when
+    /// there is none), one after another from bar 0, and brings the mixer window forward.
     private func addToMixer(_ rows: [TrackRow]) {
         var mix = model.openMix ?? model.newMix()
         // Each song starts where the one before it ends; the song and its stems share that start, so they
@@ -395,7 +399,16 @@ struct JobProgressView: View {
             songBars = max(songBars, (clip.length / model.rate(of: clip, in: mix) / mix.barLength).rounded())
         }
         model.saveMix(mix)
-        model.selection = .mixer
+        openWindow(id: MixerView.windowID)
+    }
+
+    /// What a row carries when dragged into the mixer: nothing for a song or stem without its file yet.
+    private func mixProvider(for row: TrackRow) -> NSItemProvider? {
+        let item = AppModel.MixItem(jobID: job.id, trackID: row.track.id, derivedID: row.derived?.id)
+        guard model.source(of: item) != nil else { return nil }
+        let provider = NSItemProvider()
+        provider.register(item)
+        return provider
     }
 
     private func deleteSelected() {

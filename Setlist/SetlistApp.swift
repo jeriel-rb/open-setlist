@@ -17,6 +17,16 @@ struct SetlistApp: App {
         .windowToolbarStyle(.unified)
         .commands { HelpCommands(model: model) }
 
+        // One mixer for the whole library, in a window of its own (Window → Mixer, ⇧⌘M). Songs and stems
+        // are dragged in from a folder's table, or added with right-click → Add to Mixer.
+        Window("Mixer", id: MixerView.windowID) {
+            MixerView()
+                .environment(model)
+                .environment(player)
+        }
+        .defaultSize(width: 1000, height: 620)
+        .keyboardShortcut("m", modifiers: [.command, .shift])
+
         Window("Setlist Help", id: HelpCommands.windowID) {
             HelpView()
         }

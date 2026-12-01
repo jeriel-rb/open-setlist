@@ -23,9 +23,6 @@ struct SidebarView: View {
                     .tag(SidebarItem.link)
                 Label { Text("YouTube Set") } icon: { JobIcon(name: "brand-youtube") }
                     .tag(SidebarItem.youtubeSet)
-                // One mixer for every folder: songs and stems from anywhere can go in it.
-                Label("Mixer", systemImage: "slider.horizontal.3")
-                    .tag(SidebarItem.mixer)
             }
             Section("History") {
                 if model.jobs.isEmpty {

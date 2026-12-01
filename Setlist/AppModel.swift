@@ -13,7 +13,6 @@ enum SidebarItem: Hashable {
     case text
     case link
     case youtubeSet
-    case mixer
     case job(UUID)
 }
 

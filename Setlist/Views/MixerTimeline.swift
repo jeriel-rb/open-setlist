@@ -1,5 +1,17 @@
 import SetlistCore
 import SwiftUI
+import UniformTypeIdentifiers
+
+extension UTType {
+    /// A song or stem dragged from a folder's table into the mixer window.
+    static let setlistMixItem = UTType(exportedAs: "com.roundbytes.setlist.mix-item")
+}
+
+extension AppModel.MixItem: Transferable {
+    static var transferRepresentation: some TransferRepresentation {
+        CodableRepresentation(contentType: .setlistMixItem)
+    }
+}
 
 /// One lane's timeline: bar lines, clips with their waveforms, the playhead. A click selects a clip or
 /// moves the playhead; a drag moves a clip or trims its edges, snapping to bars unless ⌥ is held. Songs

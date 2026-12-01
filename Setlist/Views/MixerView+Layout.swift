@@ -33,7 +33,7 @@ extension MixerView {
                 TextField("BPM", value: Binding(get: { mix.bpm }, set: { bpm in edit { $0.bpm = bpm.map { min(max($0, 40), 220) } } }),
                           format: .number)
                     .textFieldStyle(.roundedBorder)
-                    .focused($typing, equals: .bpm)
+                    .focused($typingTempo)
                     .frame(width: 54)
                     .help("Every clip plays at this tempo. Set from the first song dropped in.")
             }
@@ -107,7 +107,7 @@ extension MixerView {
     /// past a focused text field: each is off while one is typed in (and when it has nothing to act
     /// on), so the key goes to the field and ⌘C copies text there, not the clip.
     func shortcuts(mix: Mix, grid: MixEngine.Grid) -> some View {
-        let typingNow = typing != nil
+        let typingNow = typingTempo
         let noClip = typingNow || selectedClip == nil
         return Group {
             Button("Play") { togglePlay() }.keyboardShortcut(.space, modifiers: []).disabled(typingNow || !canPlay)

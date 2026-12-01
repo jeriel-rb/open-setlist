@@ -3,6 +3,7 @@
 #
 #   scripts/make-dmg.sh            # signed the way the Xcode project signs it: for your own Mac
 #   NOTARIZE=1 scripts/make-dmg.sh # Developer ID signed and notarized: opens on anyone's Mac
+#   KEEP_BUILD=1 scripts/make-dmg.sh # keep build-release/ afterwards (it is deleted by default)
 #
 # NOTARIZE=1 goes through the Apple account that is signed in to Xcode (Settings > Accounts), which
 # needs the right to make Developer ID certificates. Xcode signs with a certificate it manages and
@@ -90,3 +91,7 @@ hdiutil create -volname "Setlist $VERSION" -srcfolder "$STAGE" -ov -format UDZO 
 echo
 echo "$DMG  ($(du -h "$DMG" | cut -f1), version $VERSION)"
 spctl --assess --type execute -v "$APP" 2>&1 | sed 's/^/Gatekeeper: /' || true
+
+# The DMG is the product. The build folder holds four more copies of the app (the build, the archive, the
+# export, the notarized one) that Finder and Storage list as apps of their own; KEEP_BUILD=1 keeps them.
+[ -n "${KEEP_BUILD:-}" ] || rm -rf "$BUILD"

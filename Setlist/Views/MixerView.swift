@@ -1,10 +1,13 @@
 import SetlistCore
 import SwiftUI
 
-/// The mixer, for the whole library: a browser of every folder's songs and stems on the left, lanes of
-/// clips on the right. Everything plays at the mix's tempo and key, on its bar grid, like a DAW's
-/// arrangement. A song clip can be split into stems right here.
+/// The mixer, for the whole library, in a window of its own: lanes of clips, each a song or stem from any
+/// folder. Songs and stems come in by dragging them from a folder's table in the main window, or with
+/// right-click → Add to Mixer, which adds to the mix open here. Everything plays at the mix's tempo and
+/// key, on its bar grid, like a DAW's arrangement. A song clip can be split into stems right here.
 struct MixerView: View {
+    static let windowID = "mixer"
+
     @Environment(AppModel.self) var model
     @Environment(Player.self) var player
     @Environment(\.undoManager) var undoManager
@@ -20,36 +23,37 @@ struct MixerView: View {
     @State var scrubbing: Double?
     /// A song clip whose stems have to be made before it can be split.
     @State var askSeparate: MixClip?
-    /// The text field being typed in. The editing shortcuts (⌫, ⌘C, ⌘V, Space…) are window-wide, so they
-    /// stand down while it is set; otherwise a backspace in the search would delete the selected clip.
-    @FocusState var typing: MixerField?
-
-    enum MixerField { case search, bpm }
+    /// True while the tempo field is typed in. The editing shortcuts (⌫, ⌘C, ⌘V, Space…) are key
+    /// equivalents of the window, so they stand down meanwhile; otherwise a backspace in the field would
+    /// delete the selected clip.
+    @FocusState var typingTempo: Bool
+    @State private var emptyTargeted = false
 
     var mix: Mix? { model.openMix }
 
     var body: some View {
-        HSplitView {
-            MixerBrowser(focus: $typing) { item in add(item, toLane: nil, atBar: playheadBar) }
-                // Kept narrow: with the sidebar and the lanes' header this sets the window's minimum
-                // (ContentView's 1260 for the mixer).
-                .frame(minWidth: 220, idealWidth: 260, maxWidth: 300)
-            Group {
-                if let mix {
-                    content(mix)
-                } else {
-                    ContentUnavailableView {
-                        Label("No mix yet", systemImage: "slider.horizontal.3")
-                    } description: {
-                        Text("Drag songs or stems from any folder onto the timeline. Each is stretched to the mix's tempo and shifted to its key.")
-                    } actions: {
-                        Button("New Mix") { model.newMix() }.buttonStyle(.borderedProminent)
-                    }
+        Group {
+            if let mix {
+                content(mix)
+            } else {
+                // Dropping a song here starts the first mix.
+                ContentUnavailableView {
+                    Label("No mix yet", systemImage: "slider.horizontal.3")
+                } description: {
+                    Text("Drag songs or stems here from a folder in the main window, or right-click them there → Add to Mixer. Each is stretched to the mix's tempo and shifted to its key.")
+                } actions: {
+                    Button("New Mix") { model.newMix() }.buttonStyle(.borderedProminent)
                 }
+                .background(emptyTargeted ? Color.accentColor.opacity(0.08) : .clear)
+                .dropDestination(for: AppModel.MixItem.self) { items, _ in
+                    for item in items { add(item, toLane: nil, atBar: 0) }
+                    return !items.isEmpty
+                } isTargeted: { emptyTargeted = $0 }
             }
-            .frame(minWidth: 560, maxWidth: .infinity, maxHeight: .infinity)
         }
-        .navigationTitle("Mixer")
+        // The lanes' header (mix, tempo, key, Export) needs about this much; the window cannot go narrower.
+        .frame(minWidth: 760, maxWidth: .infinity, minHeight: 420, maxHeight: .infinity)
+        .navigationTitle(mix.map { "Mixer — \($0.name)" } ?? "Mixer")
         .onAppear { reload() }
         .onDisappear { engine.stop() }
         .onChange(of: model.openMixID) { _, _ in
@@ -58,7 +62,7 @@ struct MixerView: View {
         }
         // A text field keeps focus when you click elsewhere; picking a clip ends the typing, so the
         // shortcuts act on the clip again.
-        .onChange(of: selectedClip) { _, clip in if clip != nil { typing = nil } }
+        .onChange(of: selectedClip) { _, clip in if clip != nil { typingTempo = false } }
         .onChange(of: mix.map(engineInputs)) { _, _ in reload(keepPlaying: true) }
         .alert("Export the mix", isPresented: $exporting) {
             TextField("Name", text: $exportName)
@@ -99,9 +103,9 @@ struct MixerView: View {
             if let failure {
                 Label(failure, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
             }
-            // No `fixedSize` here: in a split view's detail it makes the detail ask for a huge height
-            // (see CLAUDE.md). The priority gives the text its lines before the lanes take the rest.
-            Text("Drag songs or stems from the left into a lane, or onto the empty row to start a new one. Drag a clip to move it, its edges to trim. Right-click a song clip → Separate Stems. ⌘E splits at the playhead, ⌘D duplicates, ⌘C/⌘V copy and paste, ⌫ deletes, ⌘Z undoes. Hold ⌥ to drag off the grid.")
+            // No `fixedSize` here (see CLAUDE.md); the priority gives the text its lines before the lanes
+            // take the rest.
+            Text("Drag songs or stems here from a folder in the main window: into a lane, or onto the empty row for a lane of their own. Drag a clip to move it, its edges to trim. Right-click a song clip → Separate Stems. ⌘E splits at the playhead, ⌘D duplicates, ⌘C/⌘V copy and paste, ⌫ deletes, ⌘Z undoes. Hold ⌥ to drag off the grid.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .layoutPriority(1)
