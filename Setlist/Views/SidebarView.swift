@@ -23,6 +23,19 @@ struct SidebarView: View {
                     .tag(SidebarItem.link)
                 Label { Text("YouTube Set") } icon: { JobIcon(name: "brand-youtube") }
                     .tag(SidebarItem.youtubeSet)
+                // Opens the mixer window rather than a page here, so it has no tag and never takes the
+                // selection: the main window keeps showing what it showed. (The tap gesture would swallow
+                // a selecting click, see CLAUDE.md, which is what this row wants.) The line above it sets
+                // it apart from the screens that start downloads; a Divider row of its own is a whole row tall.
+                Label("Mixer", systemImage: "slider.horizontal.3")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, 10)
+                    .overlay(alignment: .top) { Divider() }
+                    .contentShape(Rectangle())
+                    .onTapGesture { openWindow(id: MixerView.windowID) }
+                    .help("Open the mixer window (⇧⌘M). Drag songs and stems into it from any folder.")
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction { openWindow(id: MixerView.windowID) }
             }
             Section("History") {
                 if model.jobs.isEmpty {
