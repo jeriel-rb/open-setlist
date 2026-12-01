@@ -18,7 +18,7 @@ extension MixerView {
             keys.append("lane \(lane.id) \(lane.nudgeBars) \(lane.nudgeMilliseconds)")
             for clip in lane.clips {
                 let source = model.source(of: clip)
-                keys.append("\(clip.id) \(clip.at) \(clip.sourceStart) \(clip.length) \(clip.muted) \(source?.file.path ?? "gone") \(source?.bpm ?? 0) \(source?.key ?? "")")
+                keys.append("\(clip.id) \(clip.at) \(clip.sourceStart) \(clip.length) \(clip.muted) \(clip.key ?? "") \(clip.followsTempo) \(source?.file.path ?? "gone") \(source?.bpm ?? 0) \(source?.key ?? "")")
             }
         }
         return keys
@@ -99,6 +99,14 @@ extension MixerView {
             }
         }
         selectedClip = clip.id
+    }
+
+    /// Changes one clip, wherever it is, as one undo step.
+    func updateClip(_ id: UUID, _ change: (inout MixClip) -> Void) {
+        guard let laneID = laneID(of: id) else { return }
+        updateLane(laneID) { lane in
+            if let i = lane.clips.firstIndex(where: { $0.id == id }) { change(&lane.clips[i]) }
+        }
     }
 
     func deleteLane(_ id: UUID) {

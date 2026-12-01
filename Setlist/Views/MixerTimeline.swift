@@ -71,7 +71,7 @@ struct TimelineLane: View {
 
     private func clipView(_ clip: MixClip, perBar: CGFloat) -> some View {
         let source = model.source(of: clip)
-        let rate = source.map { model.match($0, in: mix).rate } ?? 1
+        let rate = source.map { model.match(clip, $0, in: mix).rate } ?? 1
         let lengthBars = clip.length / rate / grid.barLength
         let d = drag?.id == clip.id ? drag : nil
         let at: Double = d.map { $0.edge == .trailing ? clip.at : dragBar } ?? clip.at

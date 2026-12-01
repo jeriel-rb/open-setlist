@@ -618,6 +618,14 @@ extension DerivedKind {
         }
     }
 
+    /// What making it is called while it runs: "Extracting" for a stem, "Changing key" for a key copy.
+    var workingName: String {
+        switch self {
+        case .stem: "Extracting"
+        case .key: "Changing key"
+        }
+    }
+
     /// The letter after the song's number in the # column.
     var letter: String {
         switch self {
@@ -638,7 +646,11 @@ private struct TrackNameCell: View {
             if let derived = row.derived {
                 // Named like its file, "Artist - Title [Vocals]", so it reads as a song of its own.
                 Text(row.displayName).lineLimit(1)
-                if let note = derived.note, !note.isEmpty {
+                if derived.status == .working {
+                    // "30%" while it is made; nothing yet while it waits for the work queued before it.
+                    ActivityLine(text: derived.note.map { "\(derived.kind.workingName) \($0)" }
+                                 ?? (model.currentDerived?.trackID == row.track.id ? "Starting" : "Waiting"))
+                } else if let note = derived.note, !note.isEmpty {
                     Text(note).font(.caption).foregroundStyle(derived.status == .failed ? .red : .secondary).lineLimit(1)
                 } else if derived.status == .done, model.file(of: derived, in: job) == nil {
                     Text("The file is no longer in the folder.").font(.caption).foregroundStyle(.orange).lineLimit(1)
@@ -647,12 +659,7 @@ private struct TrackNameCell: View {
                 let track = row.track
                 Text(track.displayName).lineLimit(1)
                 if let activity = track.activity, track.status.isActive || model.isBusy(job) {
-                    HStack(spacing: 4) {
-                        ProgressView().controlSize(.mini)
-                        Text(activity + "…")
-                    }
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    ActivityLine(text: activity)
                 } else if track.status == .done, model.file(of: track, in: job) == nil {
                     Text("The file is no longer in the folder (deleted, moved or renamed outside the app).")
                         .font(.caption).foregroundStyle(.orange).lineLimit(1)
@@ -661,6 +668,41 @@ private struct TrackNameCell: View {
                 }
             }
         }
+    }
+}
+
+/// What a row is doing, under its name. When the text ends in a percentage ("Downloading 45%",
+/// "Extracting stems · Vocals 30%") it gets a bar showing how far along it is; otherwise a spinner.
+struct ActivityLine: View {
+    let text: String
+
+    /// "Downloading 45%" → ("Downloading", 0.45); "Finding hot cues" → ("Finding hot cues", nil).
+    static func split(_ text: String) -> (label: String, fraction: Double?) {
+        guard text.hasSuffix("%") else { return (text, nil) }
+        // The number is the last word ("45%"), or the whole text ("30%").
+        let space = text.lastIndex(of: " ")
+        let number = text[(space.map { text.index(after: $0) } ?? text.startIndex)...].dropLast()
+        guard let percent = Double(number) else { return (text, nil) }
+        let label = space.map { String(text[..<$0]) } ?? ""
+        return (label, min(max(percent / 100, 0), 1))
+    }
+
+    var body: some View {
+        let parts = Self.split(text)
+        HStack(spacing: 6) {
+            if let fraction = parts.fraction {
+                if !parts.label.isEmpty { Text(parts.label).lineLimit(1) }
+                ProgressView(value: fraction)
+                    .progressViewStyle(.linear)
+                    .frame(width: 90)
+                Text("\(Int((fraction * 100).rounded()))%").monospacedDigit()
+            } else {
+                ProgressView().controlSize(.mini)
+                Text(parts.label + "…").lineLimit(1)
+            }
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
     }
 }
 

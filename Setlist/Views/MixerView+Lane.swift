@@ -19,6 +19,11 @@ extension MixerView {
                     .menuIndicator(.hidden)
                     .fixedSize()
                 }
+                // The lane's song: the selected clip's when it is on this lane, else the first clip's.
+                if let shown = lane.clips.first(where: { $0.id == selectedClip }) ?? lane.clips.first,
+                   let source = model.source(of: shown) {
+                    laneSongInfo(shown, source: source, mix: mix)
+                }
                 HStack(spacing: 8) {
                     Slider(value: Binding(get: { lane.gain }, set: { value in
                         updateLane(lane.id, undo: false, save: false) { $0.gain = value }
@@ -48,6 +53,28 @@ extension MixerView {
         }
         .padding(10)
         .background(RoundedRectangle(cornerRadius: 8).fill(.quaternary.opacity(0.5)))
+    }
+
+    /// "126 → 136 BPM  8A → 10A": the song's own tempo and key, and what it plays at when that differs.
+    func laneSongInfo(_ clip: MixClip, source: AppModel.ClipSource, mix: Mix) -> some View {
+        let playingKey = mix.playingKey(of: clip, sourceKey: source.key)
+        let playingBPM = clip.followsTempo ? (mix.bpm ?? source.bpm) : source.bpm
+        return HStack(spacing: 4) {
+            if let bpm = source.bpm {
+                Text(playingBPM == bpm ? "\(bpm) BPM" : "\(bpm)→\(playingBPM ?? bpm) BPM")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+            if let key = source.key {
+                KeyBadge(key: key)
+                if let playingKey, playingKey != key {
+                    Image(systemName: "arrow.right").font(.caption2).foregroundStyle(.secondary)
+                    KeyBadge(key: playingKey)
+                }
+            }
+        }
+        .lineLimit(1)
+        .help("The song's own tempo and key, then what it plays at in the mix.")
     }
 
     /// A clip's right-click menu.

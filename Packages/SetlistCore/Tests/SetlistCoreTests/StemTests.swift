@@ -109,6 +109,46 @@ final class StemSplitterTests: XCTestCase {
         XCTAssertEqual(left, [])
     }
 
+    func testBestStemsTogetherRunOneSplitterEachAndShareTheThreads() async throws {
+        let runner = FakeRunner()
+        runner.fallback = { call in
+            if call.executable == "setlist-demucs" {
+                let out = URL(fileURLWithPath: call.arguments[2])
+                let stem = call.arguments[5]
+                try? Data([1, 2]).write(to: out.appendingPathComponent("\(stem).f32"))
+                // Each splitter counts its own threads: one of four at 100 % is a quarter of its stem.
+                return .ok("PROGRESS \(stem) [THREAD 0] (100.000%) x\nDONE \(stem) \(out.path)/\(stem).f32\n")
+            }
+            if call.executable == "ffmpeg", let last = call.arguments.last, last.hasSuffix(".mp3") {
+                try? Data([3]).write(to: URL(fileURLWithPath: last))
+            }
+            return .ok()
+        }
+        let song = dir.appendingPathComponent("01 - A - B.mp3")
+        try Data([0]).write(to: song)
+        let splitter = StemSplitter(runner: runner, locator: try TestTools.locator(), modelDirectory: dir)
+        let progress = LineCollector()
+        let made = try await splitter.split(file: song, stems: [.vocals, .drums, .bass], quality: .best, threads: 10,
+                                            together: true, tags: [:]) { progress.append("\($0.rawValue) \($1)") }
+
+        XCTAssertEqual(Set(made.keys), [.vocals, .drums, .bass])
+        let splits = runner.calls.filter { $0.executable == "setlist-demucs" }
+        // One splitter per stem, all at once, ten threads shared out (rounded up): four each.
+        XCTAssertEqual(Set(splits.map { $0.arguments[5] }), ["vocals", "drums", "bass"])
+        XCTAssertEqual(Set(splits.map { Array($0.arguments[3...4]) }), [["4", "ft"]])
+        XCTAssertTrue(progress.lines.contains("vocals 0.25"), "\(progress.lines)")
+        XCTAssertTrue(progress.lines.contains("bass 0.25"), "\(progress.lines)")
+        let left = try FileManager.default.contentsOfDirectory(atPath: dir.path).filter { $0.hasPrefix(".") }
+        XCTAssertEqual(left, [])
+    }
+
+    func testStemsRunTogetherOnlyWithEnoughMemory() {
+        // Four fine-tuned models at once take about 4 GB.
+        XCTAssertTrue(StemSplitter.runsStemsTogether(physicalMemory: 16 << 30))
+        XCTAssertTrue(StemSplitter.runsStemsTogether(physicalMemory: 32 << 30))
+        XCTAssertFalse(StemSplitter.runsStemsTogether(physicalMemory: 8 << 30))
+    }
+
     func testFastModeProgressCountsForEveryStemAndAveragesThreads() async throws {
         let runner = FakeRunner()
         runner.fallback = { call in

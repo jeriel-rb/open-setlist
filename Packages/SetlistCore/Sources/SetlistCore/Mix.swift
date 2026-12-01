@@ -151,6 +151,11 @@ public struct MixClip: Codable, Equatable, Identifiable, Sendable {
     public var at: Double
     /// A muted clip stays on the timeline silent, the way Separate Stems leaves the song it split.
     public var muted = false
+    /// The Camelot key this clip plays in, like a clip's Transpose in Ableton. nil follows the mix's key;
+    /// the song's own key plays it unshifted.
+    public var key: String?
+    /// True: stretched to the mix's tempo (Ableton's Warp). False: played at its own speed.
+    public var followsTempo = true
 
     public init(jobID: UUID? = nil, trackID: UUID, derivedID: UUID?, sourceStart: Double, length: Double, at: Double) {
         self.id = UUID()
@@ -162,7 +167,7 @@ public struct MixClip: Codable, Equatable, Identifiable, Sendable {
         self.at = at
     }
 
-    enum CodingKeys: String, CodingKey { case id, jobID, trackID, derivedID, sourceStart, length, at, muted }
+    enum CodingKeys: String, CodingKey { case id, jobID, trackID, derivedID, sourceStart, length, at, muted, key, followsTempo }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -174,6 +179,22 @@ public struct MixClip: Codable, Equatable, Identifiable, Sendable {
         length = try c.decode(Double.self, forKey: .length)
         at = try c.decode(Double.self, forKey: .at)
         muted = try c.decodeIfPresent(Bool.self, forKey: .muted) ?? false
+        key = try c.decodeIfPresent(String.self, forKey: .key)
+        followsTempo = try c.decodeIfPresent(Bool.self, forKey: .followsTempo) ?? true
+    }
+}
+
+public extension Mix {
+    /// How a clip plays in this mix: the speed that takes its tempo to the mix's (1 when it keeps its own
+    /// speed, or a tempo is not known) and the semitones that take its key to its own pick, else the mix's.
+    func match(_ clip: MixClip, sourceBPM: Int?, sourceKey: String?) -> (rate: Double, semitones: Int) {
+        (clip.followsTempo ? MixPlan.rate(sourceBPM: sourceBPM, masterBPM: bpm) : 1,
+         MixPlan.semitones(sourceKey: sourceKey, masterKey: clip.key ?? key))
+    }
+
+    /// The key a clip is heard in: its own pick, else the mix's, else the song's own.
+    func playingKey(of clip: MixClip, sourceKey: String?) -> String? {
+        clip.key ?? key ?? sourceKey
     }
 }
 

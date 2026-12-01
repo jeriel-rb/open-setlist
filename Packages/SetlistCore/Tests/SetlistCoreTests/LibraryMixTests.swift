@@ -24,7 +24,40 @@ final class LibraryMixTests: XCTestCase {
         let clip = try decode(MixClip.self, #"{"id":"6C1A2B3C-0000-4000-8000-000000000003","trackID":"6C1A2B3C-0000-4000-8000-000000000001","derivedID":"6C1A2B3C-0000-4000-8000-000000000002","sourceStart":1,"length":2,"at":3}"#)
         XCTAssertNil(clip.jobID)
         XCTAssertFalse(clip.muted)
+        // Clips from before per-clip key and tempo follow the mix.
+        XCTAssertNil(clip.key)
+        XCTAssertTrue(clip.followsTempo)
         XCTAssertEqual(clip.derivedID?.uuidString, "6C1A2B3C-0000-4000-8000-000000000002")
+    }
+
+    func testAClipFollowsTheMixUnlessToldOtherwise() throws {
+        let mix = Mix(name: "m", bpm: 136, key: "10A")
+        var clip = MixClip(trackID: UUID(), derivedID: nil, sourceStart: 0, length: 60, at: 0)
+        // By default: stretched from its 126 BPM to the mix's 136, shifted from 8A to the mix's 10A.
+        var m = mix.match(clip, sourceBPM: 126, sourceKey: "8A")
+        XCTAssertEqual(m.rate, 136.0 / 126.0, accuracy: 1e-9)
+        XCTAssertEqual(m.semitones, CamelotKey.semitones(from: "8A", to: "10A"))
+        XCTAssertEqual(mix.playingKey(of: clip, sourceKey: "8A"), "10A")
+        // A key of its own: shifted there instead; its original key is no shift at all.
+        clip.key = "8A"
+        m = mix.match(clip, sourceBPM: 126, sourceKey: "8A")
+        XCTAssertEqual(m.semitones, 0)
+        XCTAssertEqual(mix.playingKey(of: clip, sourceKey: "8A"), "8A")
+        clip.key = "9A"
+        XCTAssertEqual(mix.match(clip, sourceBPM: 126, sourceKey: "8A").semitones, CamelotKey.semitones(from: "8A", to: "9A"))
+        // Not following the tempo: its own speed (Ableton's Warp off).
+        clip.followsTempo = false
+        XCTAssertEqual(mix.match(clip, sourceBPM: 126, sourceKey: "8A").rate, 1)
+        // A mix with no key yet leaves a clip in its own key unless it has one of its own.
+        let keyless = Mix(name: "k", bpm: 128)
+        var plain = MixClip(trackID: UUID(), derivedID: nil, sourceStart: 0, length: 60, at: 0)
+        XCTAssertEqual(keyless.match(plain, sourceBPM: 128, sourceKey: "8A").semitones, 0)
+        plain.key = "9A"
+        XCTAssertEqual(keyless.match(plain, sourceBPM: 128, sourceKey: "8A").semitones, CamelotKey.semitones(from: "8A", to: "9A"))
+        // Its own key and tempo survive a save.
+        let back = try JSONDecoder().decode(MixClip.self, from: JSONEncoder().encode(clip))
+        XCTAssertEqual(back.key, "9A")
+        XCTAssertFalse(back.followsTempo)
     }
 
     func testFreeLanesAndWholeSongClipsRoundTrip() throws {

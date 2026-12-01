@@ -54,7 +54,13 @@ struct MixerView: View {
         // The lanes' header (mix, tempo, key, Export) needs about this much; the window cannot go narrower.
         .frame(minWidth: 760, maxWidth: .infinity, minHeight: 420, maxHeight: .infinity)
         .navigationTitle(mix.map { "Mixer — \($0.name)" } ?? "Mixer")
-        .onAppear { reload() }
+        .onAppear {
+            reload()
+            #if DEBUG
+            // `-debugSelectClip YES` selects the first clip, for pictures of the clip line.
+            if UserDefaults.standard.bool(forKey: "debugSelectClip") { selectedClip = mix?.lanes.first?.clips.first?.id }
+            #endif
+        }
         .onDisappear { engine.stop() }
         .onChange(of: model.openMixID) { _, _ in
             selectedClip = nil
@@ -91,6 +97,10 @@ struct MixerView: View {
         let grid = model.mixGrid(for: mix)
         return VStack(alignment: .leading, spacing: 12) {
             header(mix)
+            // Like Ableton's clip view, in one line: the selected clip's own tempo and key.
+            if let id = selectedClip, let clip = clip(id), let source = model.source(of: clip) {
+                clipBar(clip, source: source, mix: mix)
+            }
             transport
             ScrollView(.vertical) {
                 VStack(spacing: 8) {

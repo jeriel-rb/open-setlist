@@ -7,7 +7,8 @@ struct ExtractStemsSheet: View {
     @Environment(\.dismiss) private var dismiss
     let job: Job
     let tracks: [Track]
-    @State private var chosen: Set<StemKind> = Set(StemKind.allCases)
+    /// Vocals, drums and bass to start with; Other (everything else) is ticked when it is wanted.
+    @State private var chosen: Set<StemKind> = Set(StemKind.allCases).subtracting([.other])
     @State private var downloading = false
     @State private var work: Task<Void, Never>?
     @State private var failure: String?

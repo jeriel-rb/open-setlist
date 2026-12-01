@@ -158,7 +158,17 @@ public struct StemSplitter: Sendable {
     /// Makes `<song> [Vocals].mp3` and friends next to `file`. `tags` are ID3 fields copied onto every
     /// stem (TBPM, TKEY); the title gets the stem's name. Returns each stem's file. On failure nothing
     /// is left behind.
-    public func split(file: URL, stems: [StemKind], quality: StemQuality, threads: Int,
+    /// True when the Mac has the memory to make the Best stems all at once (`together`): four fine-tuned
+    /// models take about 4 GB between them, against about 1 GB one after another.
+    public static func runsStemsTogether(physicalMemory: UInt64 = ProcessInfo.processInfo.physicalMemory) -> Bool {
+        physicalMemory >= 16 << 30
+    }
+
+    /// `together` makes Best stems all at once, one splitter per stem sharing the threads. Measured on a
+    /// 12-core M2 Pro with a 2-minute song: 468 s against 496 s one after another. Each splitter cuts the
+    /// song into one slice per thread, and the slices' edges are where the stems come out least clean, so
+    /// fewer threads per stem also means fewer of those edges (drums and bass differed 3-4x more there).
+    public func split(file: URL, stems: [StemKind], quality: StemQuality, threads: Int, together: Bool = false,
                       tags: [String: String], progress: @escaping @Sendable (StemKind, Double) -> Void) async throws -> [StemKind: URL] {
         let ffmpeg = try locator.url(for: .ffmpeg)
         let demucs = try locator.url(for: .demucs)
@@ -173,22 +183,22 @@ public struct StemSplitter: Sendable {
             try await run(ffmpeg, ["-y", "-hide_banner", "-loglevel", "error", "-i", file.path, "-ac", "2", "-ar", "44100", "-f", "f32le", raw.path], tool: .ffmpeg)
 
             let out = work.appendingPathComponent("out", isDirectory: true)
-            let list = stems.map(\.rawValue).joined(separator: ",")
-            let threadProgress = ThreadProgress(threads: threads)
-            let result = try await runner.run(demucs, arguments: [modelDirectory.path, raw.path, out.path, String(threads), quality == .best ? "ft" : "fast", list]) { line in
-                // "PROGRESS <stem> [THREAD n] ( xx.x%) …" from demucs.cpp through our driver; the plain
-                // model reports as "all", which stands for every stem asked for. Each thread works on
-                // its own part of the song, so the song's progress is the threads' average.
-                let parts = line.split(separator: " ")
-                guard parts.count >= 4, parts[0] == "PROGRESS", parts[2] == "[THREAD",
-                      let thread = Int(parts[3].dropLast()),
-                      let open = line.firstIndex(of: "("), let close = line.firstIndex(of: "%"), open < close,
-                      let percent = Double(line[line.index(after: open)..<close].trimmingCharacters(in: .whitespaces)) else { return }
-                let fraction = threadProgress.update(stem: String(parts[1]), thread: thread, fraction: percent / 100)
-                let kinds = parts[1] == "all" ? stems : [StemKind(rawValue: String(parts[1]))].compactMap { $0 }
-                for kind in kinds { progress(kind, fraction) }
+            try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+            if quality == .best, together, stems.count > 1 {
+                // One splitter per stem, all writing their own file into `out`; the first failure stops the rest.
+                let each = max(1, (threads + stems.count - 1) / stems.count)
+                try await withThrowingTaskGroup(of: Void.self) { group in
+                    for kind in stems {
+                        group.addTask {
+                            try await runSplitter(demucs, raw: raw, out: out, threads: each, model: "ft", stems: [kind], progress: progress)
+                        }
+                    }
+                    try await group.waitForAll()
+                }
+            } else {
+                try await runSplitter(demucs, raw: raw, out: out, threads: threads, model: quality == .best ? "ft" : "fast",
+                                      stems: stems, progress: progress)
             }
-            guard result.exitCode == 0 else { throw ToolError.failed(.demucs, exitCode: result.exitCode, stderr: result.stderr.trimmingCharacters(in: .whitespacesAndNewlines)) }
 
             let stem = file.deletingPathExtension().lastPathComponent
             let title = tags["title"] ?? FileNameFormat.split(stem).title
@@ -217,6 +227,27 @@ public struct StemSplitter: Sendable {
             throw error
         }
         return made
+    }
+
+    /// One run of the splitter over the whole song, for `stems`, reporting each stem's progress.
+    private func runSplitter(_ demucs: URL, raw: URL, out: URL, threads: Int, model: String, stems: [StemKind],
+                             progress: @escaping @Sendable (StemKind, Double) -> Void) async throws {
+        let list = stems.map(\.rawValue).joined(separator: ",")
+        let threadProgress = ThreadProgress(threads: threads)
+        let result = try await runner.run(demucs, arguments: [modelDirectory.path, raw.path, out.path, String(threads), model, list]) { line in
+            // "PROGRESS <stem> [THREAD n] ( xx.x%) …" from demucs.cpp through our driver; the plain
+            // model reports as "all", which stands for every stem asked for. Each thread works on
+            // its own part of the song, so the song's progress is the threads' average.
+            let parts = line.split(separator: " ")
+            guard parts.count >= 4, parts[0] == "PROGRESS", parts[2] == "[THREAD",
+                  let thread = Int(parts[3].dropLast()),
+                  let open = line.firstIndex(of: "("), let close = line.firstIndex(of: "%"), open < close,
+                  let percent = Double(line[line.index(after: open)..<close].trimmingCharacters(in: .whitespaces)) else { return }
+            let fraction = threadProgress.update(stem: String(parts[1]), thread: thread, fraction: percent / 100)
+            let kinds = parts[1] == "all" ? stems : [StemKind(rawValue: String(parts[1]))].compactMap { $0 }
+            for kind in kinds { progress(kind, fraction) }
+        }
+        guard result.exitCode == 0 else { throw ToolError.failed(.demucs, exitCode: result.exitCode, stderr: result.stderr.trimmingCharacters(in: .whitespacesAndNewlines)) }
     }
 
     private func run(_ executable: URL, _ arguments: [String], tool: Tool) async throws {

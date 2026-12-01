@@ -65,6 +65,74 @@ extension MixerView {
         }
     }
 
+    /// The selected clip: its song's own tempo and key, what it plays at in the mix, and a key and tempo of
+    /// its own (Ableton's clip Transpose and Warp). Revert plays it as recorded; Follow Mix undoes that.
+    func clipBar(_ clip: MixClip, source: AppModel.ClipSource, mix: Mix) -> some View {
+        let playingKey = mix.playingKey(of: clip, sourceKey: source.key)
+        let playingBPM = clip.followsTempo ? (mix.bpm ?? source.bpm) : source.bpm
+        let isOriginal = !clip.followsTempo && (source.key == nil || clip.key == source.key)
+        // Two lines, so it fits the mixer's narrowest window: what the song is, then how it plays.
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 10) {
+                Image(systemName: source.derived.map { $0.kind.icon } ?? "music.note").foregroundStyle(.secondary)
+                Text(source.name).font(.callout.weight(.medium)).lineLimit(1).truncationMode(.middle)
+                Spacer(minLength: 8)
+                HStack(spacing: 4) {
+                    Text("Original").foregroundStyle(.secondary)
+                    Text(source.bpm.map { "\($0) BPM" } ?? "BPM unknown").monospacedDigit()
+                    if let key = source.key { KeyBadge(key: key) }
+                }
+                .fixedSize()
+                Image(systemName: "arrow.right").foregroundStyle(.secondary)
+                HStack(spacing: 4) {
+                    Text("Plays at").foregroundStyle(.secondary)
+                    Text(playingBPM.map { "\($0) BPM" } ?? "—").monospacedDigit()
+                    if let playingKey { KeyBadge(key: playingKey) }
+                }
+                .fixedSize()
+            }
+            clipControls(clip, source: source, mix: mix, isOriginal: isOriginal)
+        }
+        .font(.callout)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Color.accentColor.opacity(0.08)))
+    }
+
+    /// The selected clip's own tempo and key, and the way back to the song as recorded or to the mix's.
+    private func clipControls(_ clip: MixClip, source: AppModel.ClipSource, mix: Mix, isOriginal: Bool) -> some View {
+        HStack(spacing: 10) {
+            Toggle("Follow mix tempo", isOn: Binding(get: { clip.followsTempo },
+                                                     set: { follows in updateClip(clip.id) { $0.followsTempo = follows } }))
+                .toggleStyle(.checkbox)
+                .fixedSize()
+                .help(clip.followsTempo ? "Stretched to the mix's tempo. Off plays it at its own speed."
+                                        : "Plays at its own speed. On stretches it to the mix's tempo.")
+            HStack(spacing: 4) {
+                Text("Key").foregroundStyle(.secondary).fixedSize()
+                Picker("Key", selection: Binding(get: { clip.key }, set: { key in updateClip(clip.id) { $0.key = key } })) {
+                    Text(mix.key.map { "Follow mix (\($0))" } ?? "Follow mix").tag(String?.none)
+                    Divider()
+                    ForEach(CamelotKey.all, id: \.self) { key in
+                        Text("\(key)  \(KeyBadge.name(of: key))\(key == source.key ? "  · original" : "")").tag(String?.some(key))
+                    }
+                }
+                .labelsHidden()
+                .frame(width: 170)
+            }
+            if isOriginal {
+                Button("Follow Mix") { updateClip(clip.id) { $0.key = nil; $0.followsTempo = true } }
+                    .fixedSize()
+                    .help("Stretch it to the mix's tempo and shift it to the mix's key again.")
+            } else {
+                Button("Revert to Original") { updateClip(clip.id) { $0.key = source.key; $0.followsTempo = false } }
+                    .fixedSize()
+                    .help("Play it as recorded: its own tempo and key.")
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
     var transport: some View {
         HStack(spacing: 12) {
             Button {

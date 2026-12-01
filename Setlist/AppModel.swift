@@ -185,8 +185,10 @@ final class AppModel {
         if let which = defaults.string(forKey: "debugSheet"), case let .job(id) = selection, let job = job(id: id),
            let track = job.tracks.indices.contains(max(0, defaults.integer(forKey: "debugTrack") - 1)) ? job.tracks[max(0, defaults.integer(forKey: "debugTrack") - 1)] : job.tracks.first {
             if which == "stems" { extractRequest = (job, [track]) } else if which == "key" { keyRequest = (job, track) }
-            // "stems-go" skips the sheet and starts the work, with the Fast model.
-            if which == "stems-go" { stemQuality = .fast; extractStems(StemKind.allCases, from: [track], in: job) }
+            // "stems-go" skips the sheet and starts the work with the Fast model, "stems-best-go" with Best.
+            // Neither changes the quality saved in Settings.
+            if which == "stems-go" { extractStems(StemKind.allCases, from: [track], in: job, quality: .fast) }
+            if which == "stems-best-go" { extractStems(StemKind.allCases, from: [track], in: job, quality: .best) }
             if which == "key-go" { changeKey(of: track, in: job, to: "8A") }
             // "mix-go" fills a new mix with the first stems found, one lane each, and exports it.
             if which == "mix-go" {
@@ -808,9 +810,9 @@ final class AppModel {
     }
 
     /// Queues stems for every song that has a file. The sheet has already made sure the models are there.
-    func extractStems(_ stems: [StemKind], from tracks: [Track], in job: Job) {
+    func extractStems(_ stems: [StemKind], from tracks: [Track], in job: Job, quality: StemQuality? = nil) {
         let tasks = tracks.filter { file(of: $0, in: job) != nil }
-            .map { DerivedTask(jobID: job.id, trackID: $0.id, work: .stems(stems, stemQuality)) }
+            .map { DerivedTask(jobID: job.id, trackID: $0.id, work: .stems(stems, quality ?? stemQuality)) }
         enqueue(tasks)
     }
 
@@ -882,14 +884,17 @@ final class AppModel {
             switch task.work {
             case let .stems(stems, quality):
                 let splitter = StemSplitter(runner: runner, locator: locator)
+                // Each stem's row shows its own progress; the song's row shows them all together.
+                let overall = StemFractions(stems)
                 _ = try await splitter.split(file: file, stems: stems, quality: quality, threads: StemSplitter.recommendedThreads(),
-                                             tags: tags) { kind, fraction in
+                                             together: StemSplitter.runsStemsTogether(), tags: tags) { kind, fraction in
                     Task { @MainActor in
+                        let total = overall.set(kind, fraction)
                         self.updateTrack(trackID, in: jobID) { t in
                             if let d = t.derived?.firstIndex(where: { $0.kind == .stem(kind) && $0.status == .working }) {
                                 t.derived?[d].note = fraction >= 1 ? nil : "\(Int(fraction * 100))%"
                             }
-                            t.activity = "Extracting stems · \(kind.displayName) \(Int(fraction * 100))%"
+                            t.activity = "Extracting stems \(Int(total * 100))%"
                         }
                     }
                 }
@@ -1575,3 +1580,20 @@ private final class DemoMatcher: SliceMatching, @unchecked Sendable {
     }
 }
 #endif
+
+/// How far along a song's stems are, each and all together. With Best on a Mac with the memory, the stems
+/// are made at once and report in turn, so the song's line is the average rather than the latest stem.
+@MainActor
+private final class StemFractions {
+    private var fractions: [StemKind: Double]
+
+    init(_ stems: [StemKind]) {
+        fractions = Dictionary(uniqueKeysWithValues: stems.map { ($0, 0) })
+    }
+
+    /// Records one stem's progress and returns all of them averaged.
+    func set(_ kind: StemKind, _ fraction: Double) -> Double {
+        fractions[kind] = fraction
+        return fractions.values.reduce(0, +) / Double(max(fractions.count, 1))
+    }
+}

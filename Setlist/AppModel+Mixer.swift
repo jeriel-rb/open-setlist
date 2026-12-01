@@ -121,14 +121,15 @@ extension AppModel {
                        sourceStart: first, length: max(0, length - first), at: bar)
     }
 
-    /// How a clip plays in the mix: stretched from its tempo to the mix's, shifted from its key to the mix's.
-    func match(_ source: ClipSource, in mix: Mix) -> (rate: Double, semitones: Int) {
-        (MixPlan.rate(sourceBPM: source.bpm, masterBPM: mix.bpm), MixPlan.semitones(sourceKey: source.key, masterKey: mix.key))
+    /// How a clip plays in the mix: stretched to the mix's tempo unless it keeps its own, shifted to its
+    /// own key when it has one, else to the mix's.
+    func match(_ clip: MixClip, _ source: ClipSource, in mix: Mix) -> (rate: Double, semitones: Int) {
+        mix.match(clip, sourceBPM: source.bpm, sourceKey: source.key)
     }
 
     /// The rate a clip plays at in the mix; 1 when its file is gone.
     func rate(of clip: MixClip, in mix: Mix) -> Double {
-        source(of: clip).map { match($0, in: mix).rate } ?? 1
+        source(of: clip).map { match(clip, $0, in: mix).rate } ?? 1
     }
 
     /// The timeline: bar length, and how long the mix lasts (its last clip's end, at least 16 bars).
@@ -148,7 +149,7 @@ extension AppModel {
             let offset = Double(lane.nudgeBars) * mix.barLength + Double(lane.nudgeMilliseconds) / 1000
             return lane.clips.compactMap { clip in
                 guard let source = source(of: clip) else { return nil }
-                let m = match(source, in: mix)
+                let m = match(clip, source, in: mix)
                 return .init(laneID: lane.id, clip: clip, file: source.file, rate: m.rate, semitones: m.semitones,
                              gain: lane.gain, muted: lane.muted, clipMuted: clip.muted, offset: offset)
             }
