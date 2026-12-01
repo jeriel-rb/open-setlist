@@ -48,6 +48,44 @@ struct ToolButton: View {
     }
 }
 
+/// The mix's tempo: plain digits, taken on Return or when the field is left (40 to 220). Typing is never
+/// reformatted under the cursor, which the system's number field does.
+struct TempoField: View {
+    let bpm: Int?
+    var focus: FocusState<Bool>.Binding
+    let onCommit: (Int) -> Void
+    @State private var text = ""
+
+    var body: some View {
+        TextField("BPM", text: $text)
+            .textFieldStyle(.roundedBorder)
+            .multilineTextAlignment(.trailing)
+            .focused(focus)
+            .frame(width: 54)
+            .onAppear { text = bpm.map(String.init) ?? "" }
+            .onChange(of: bpm) { _, new in if !focus.wrappedValue { text = new.map(String.init) ?? "" } }
+            .onChange(of: text) { _, new in
+                let digits = String(new.filter(\.isNumber).prefix(3))
+                if digits != new { text = digits }
+            }
+            .onSubmit {
+                commit()
+                focus.wrappedValue = false
+            }
+            .onChange(of: focus.wrappedValue) { _, focused in if !focused { commit() } }
+    }
+
+    private func commit() {
+        if let value = Int(text), value > 0 {
+            let clamped = min(max(value, 40), 220)
+            if clamped != bpm { onCommit(clamped) }
+            text = String(clamped)
+        } else {
+            text = bpm.map(String.init) ?? ""
+        }
+    }
+}
+
 /// The time as Audacity shows it, "00h02m24.00s", on a dark field.
 struct TimecodeView: View {
     let seconds: Double

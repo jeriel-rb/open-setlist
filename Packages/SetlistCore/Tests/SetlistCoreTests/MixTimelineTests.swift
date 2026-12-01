@@ -75,17 +75,18 @@ final class MixTimelineTests: XCTestCase {
         XCTAssertEqual(MixTimeline.snapped(bar: -1, to: .bar, enabled: true), 0)
     }
 
-    func testThePlayheadSnapsOnlyNearAGridLine() {
-        // 1000 points a second, 2 s a bar: bar lines are 2000 points apart.
-        let t = MixTimeline(pointsPerSecond: 1000, barLength: 2)
-        // 0.2 s is 200 points from the bar line at 0: it stays where it was clicked.
-        XCTAssertEqual(t.magnetic(seconds: 0.2, to: .bar, enabled: true), 0.2)
-        // 5 points from the line at 2 s: pulled onto it.
-        XCTAssertEqual(t.magnetic(seconds: 2.005, to: .bar, enabled: true), 2)
-        XCTAssertEqual(t.magnetic(seconds: 2.005, to: .bar, enabled: false), 2.005)
-        // Zoomed out, every click is near a line.
-        XCTAssertEqual(MixTimeline(pointsPerSecond: 5, barLength: 2).magnetic(seconds: 2.7, to: .bar, enabled: true), 2)
-        XCTAssertEqual(t.magnetic(seconds: -1, to: .bar, enabled: true), 0)
+    func testThePlayheadSnapsToTheGridLinesOnScreen() {
+        // Zoomed out (20 points a bar): lines on every bar, and the playhead lands on them.
+        let far = MixTimeline(pointsPerSecond: 10, barLength: 2)
+        XCTAssertEqual(far.snappedPlayhead(seconds: 2.7, unit: .bar, enabled: true), 2)
+        // Zoomed in (1600 points a bar): lines on sixteenths (0.125 s), so it can be put between bars.
+        let near = MixTimeline(pointsPerSecond: 800, barLength: 2)
+        XCTAssertEqual(near.snappedPlayhead(seconds: 0.2, unit: .bar, enabled: true), 0.25)
+        XCTAssertEqual(near.snappedPlayhead(seconds: 0.2, unit: .bar, enabled: false), 0.2)
+        // Never coarser than the unit picked: Beat while only every fourth bar has a line.
+        let wide = MixTimeline(pointsPerSecond: 3, barLength: 2)
+        XCTAssertEqual(wide.snappedPlayhead(seconds: 2.6, unit: .beat, enabled: true), 2.5)
+        XCTAssertEqual(near.snappedPlayhead(seconds: -1, unit: .bar, enabled: true), 0)
     }
 
     func testTracksCanBeReordered() {

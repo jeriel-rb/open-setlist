@@ -84,7 +84,9 @@ struct MixerView: View {
             #endif
         }
         .onDisappear { engine.stop() }
-        .onChange(of: model.openMixID) { _, _ in
+        // The mix actually shown, not `openMixID`: that goes from nil to the shown mix's id on the first
+        // save, which is no change of mix and must not reset the zoom and the selection.
+        .onChange(of: model.openMix?.id) { _, _ in
             selectedClip = nil
             zoom = nil
             scrollX = 0

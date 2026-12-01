@@ -19,6 +19,10 @@ final class MixerKeymapTests: XCTestCase {
         // CapCut's Q and W: delete what is left or right of the playhead.
         XCTAssertEqual(MixerKeymap.capcut.combo(for: .trimStart)?.display, "Q")
         XCTAssertEqual(MixerKeymap.capcut.combo(for: .trimEnd)?.display, "W")
+        // Snapping on and off: N in CapCut, ⌘4 in Live, ⌘G in Logic.
+        XCTAssertEqual(MixerKeymap.capcut.combo(for: .toggleSnap)?.display, "N")
+        XCTAssertEqual(MixerKeymap.ableton.combo(for: .toggleSnap)?.display, "⌘4")
+        XCTAssertEqual(MixerKeymap.logic.combo(for: .toggleSnap)?.display, "⌘G")
     }
 
     func testDisplay() {

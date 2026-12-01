@@ -30,11 +30,7 @@ extension MixerView {
             HStack(spacing: 4) {
                 // Labels keep their width; the mix picker is the one that gives way when it is narrow.
                 Text("Tempo").foregroundStyle(.secondary).fixedSize(horizontal: true, vertical: false)
-                TextField("BPM", value: Binding(get: { mix.bpm }, set: { bpm in edit { $0.bpm = bpm.map { min(max($0, 40), 220) } } }),
-                          format: .number)
-                    .textFieldStyle(.roundedBorder)
-                    .focused($typingTempo)
-                    .frame(width: 54)
+                TempoField(bpm: mix.bpm, focus: $typingTempo) { bpm in edit { $0.bpm = bpm } }
                     .help("Every clip plays at this tempo. Set from the first song dropped in.")
             }
             HStack(spacing: 4) {
@@ -77,7 +73,7 @@ extension MixerView {
 
             Toggle("Snap", isOn: $snap.isOn)
                 .toggleStyle(.checkbox)
-                .help("Clips, trims and the playhead land on the grid. Hold ⌥ to drag freely.")
+                .help("On: clips and trims land on the \(snap.unit.rawValue.lowercased()), the playhead on the grid lines you see. Off, or with ⌥ held: anywhere.\(hint(.toggleSnap))")
             Picker("Snap to", selection: $snap.unit) {
                 ForEach(MixTimeline.SnapUnit.allCases) { unit in Text(unit.rawValue).tag(unit) }
             }

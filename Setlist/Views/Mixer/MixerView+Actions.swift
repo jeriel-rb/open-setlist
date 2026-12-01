@@ -271,12 +271,11 @@ extension MixerView {
     }
 
     /// Moves the playhead: while dragging it only moves on screen; the music follows when the drag ends.
-    /// With Snap on it is pulled onto a grid line only when it is within a few points of one, so a click
-    /// zoomed far in lands where it was made.
+    /// With Snap on it lands on the grid lines on screen, which get finer as the zoom goes in.
     func seek(_ seconds: Double, ended: Bool) {
         guard let mix else { return }
         let current = timeline(for: mix, duration: model.mixGrid(for: mix).duration, visibleWidth: visibleWidth)
-        let snapped = current.magnetic(seconds: seconds, to: snap.unit, enabled: snap.isActive)
+        let snapped = current.snappedPlayhead(seconds: seconds, unit: snap.unit, enabled: snap.isActive)
         if ended { moveTo(snapped) } else { scrubbing = snapped }
     }
 
@@ -355,6 +354,7 @@ extension MixerView {
         case .zoomFit: fitMix()
         case .toStart: moveTo(0)
         case .toEnd: moveTo(duration)
+        case .toggleSnap: snap.isOn.toggle()
         }
     }
 

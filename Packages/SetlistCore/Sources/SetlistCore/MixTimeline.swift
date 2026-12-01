@@ -83,13 +83,12 @@ public struct MixTimeline: Equatable, Sendable {
         return max(0, (bar / unit.size).rounded() * unit.size)
     }
 
-    /// A moment for the playhead: pulled onto the grid line when it is within `reach` points of one, else
-    /// left where it is. A click zoomed far in lands where it was made, not a whole bar away.
-    public func magnetic(seconds: Double, to unit: SnapUnit, enabled: Bool, reach: Double = 8) -> Double {
-        let free = max(0, seconds)
-        guard enabled else { return free }
-        let line = MixTimeline.snapped(bar: free / barLength, to: unit, enabled: true) * barLength
-        return abs(x(seconds: line) - x(seconds: free)) <= reach ? line : free
+    /// A moment for the playhead with snapping on: the nearest grid line on screen (they get finer as the
+    /// zoom goes in, see `gridStep`), never coarser than `unit`. With snapping off, where it was put.
+    public func snappedPlayhead(seconds: Double, unit: SnapUnit, enabled: Bool) -> Double {
+        guard enabled else { return max(0, seconds) }
+        let step = min(unit.size, gridStep())
+        return max(0, (seconds / barLength / step).rounded() * step * barLength)
     }
 }
 

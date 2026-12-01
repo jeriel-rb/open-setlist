@@ -23,7 +23,7 @@ public struct KeyCombo: Hashable, Sendable {
 /// What the mixer's keys can do.
 public enum MixerAction: String, CaseIterable, Sendable {
     case playPause, cut, trimStart, trimEnd, duplicate, copy, paste, delete, muteClip
-    case zoomIn, zoomOut, zoomFit, toStart, toEnd
+    case zoomIn, zoomOut, zoomFit, toStart, toEnd, toggleSnap
 
     public var title: String {
         switch self {
@@ -41,6 +41,7 @@ public enum MixerAction: String, CaseIterable, Sendable {
         case .zoomFit: "Fit the Mix"
         case .toStart: "To the Start"
         case .toEnd: "To the End"
+        case .toggleSnap: "Snap On / Off"
         }
     }
 }
@@ -81,6 +82,7 @@ public enum MixerKeymap: String, CaseIterable, Identifiable, Sendable {
         case (.capcut, .zoomFit): return KeyCombo("z", [.shift])
         case (.capcut, .toStart): return KeyCombo("home")
         case (.capcut, .toEnd): return KeyCombo("end")
+        case (.capcut, .toggleSnap): return KeyCombo("n")
 
         case (.ableton, .cut): return KeyCombo("e", [.command])
         case (.ableton, .duplicate): return KeyCombo("d", [.command])
@@ -90,6 +92,7 @@ public enum MixerKeymap: String, CaseIterable, Identifiable, Sendable {
         case (.ableton, .zoomFit): return KeyCombo("z")
         case (.ableton, .toStart): return KeyCombo("home")
         case (.ableton, .toEnd): return KeyCombo("end")
+        case (.ableton, .toggleSnap): return KeyCombo("4", [.command])
 
         case (.audacity, .cut): return KeyCombo("i", [.command])
         case (.audacity, .duplicate): return KeyCombo("d", [.command])
@@ -108,6 +111,7 @@ public enum MixerKeymap: String, CaseIterable, Identifiable, Sendable {
         case (.logic, .zoomOut): return KeyCombo("left", [.command])
         case (.logic, .zoomFit): return KeyCombo("z")
         case (.logic, .toStart): return KeyCombo("return")
+        case (.logic, .toggleSnap): return KeyCombo("g", [.command])
 
         default: return nil
         }
