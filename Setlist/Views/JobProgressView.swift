@@ -393,7 +393,7 @@ struct JobProgressView: View {
             }
             var stem: StemKind?
             if case let .stem(kind) = source.derived?.kind { stem = kind }
-            var lane = MixLane(name: source.derived?.kind.displayName ?? source.track.displayName, kind: stem)
+            var lane = MixLane(name: source.name, kind: stem)
             lane.clips = [clip]
             mix.lanes.append(lane)
             songBars = max(songBars, (clip.length / model.rate(of: clip, in: mix) / mix.barLength).rounded())

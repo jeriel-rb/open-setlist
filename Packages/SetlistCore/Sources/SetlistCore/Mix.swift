@@ -28,8 +28,12 @@ public struct MixLane: Codable, Equatable, Identifiable, Sendable {
         self.kind = kind
     }
 
+    /// While Separate Stems makes this lane's stem: the song clip it will come from. The lane stays empty
+    /// until then and shows how far along the stem is.
+    public var waitingFor: UUID?
+
     enum CodingKeys: String, CodingKey {
-        case id, name, kind, trackID, derivedID, gain, muted, nudgeBars, nudgeMilliseconds, clips
+        case id, name, kind, trackID, derivedID, gain, muted, nudgeBars, nudgeMilliseconds, clips, waitingFor
     }
 
     /// Lanes saved before lanes had ids and names get them here.
@@ -45,6 +49,7 @@ public struct MixLane: Codable, Equatable, Identifiable, Sendable {
         nudgeBars = try c.decodeIfPresent(Int.self, forKey: .nudgeBars) ?? 0
         nudgeMilliseconds = try c.decodeIfPresent(Int.self, forKey: .nudgeMilliseconds) ?? 0
         clips = try c.decodeIfPresent([MixClip].self, forKey: .clips) ?? []
+        waitingFor = try c.decodeIfPresent(UUID.self, forKey: .waitingFor)
     }
 
     /// The pieces of stems the lane plays, in timeline order. Empty for a mix from before clips existed:
@@ -233,28 +238,60 @@ public struct Mix: Codable, Equatable, Identifiable, Sendable {
         4 * 60 / BeatGrid.fold(Double(bpm.flatMap { $0 > 0 ? $0 : nil } ?? 128))
     }
 
-    /// Splits a whole-song clip into stems: each stem goes on a new lane right under the song's lane,
-    /// at the same place and covering the same stretch, and the song's clip is muted so nothing plays
-    /// twice. Returns the new clips; none when the clip is not there or is already a stem.
+    /// Puts an empty lane for each stem right under the song's lane, named "[Vocals] <song>", waiting for
+    /// the stems to be made; the song keeps playing meanwhile. False when the clip is not a song clip, or
+    /// lanes are already waiting for it.
     @discardableResult
-    public mutating func separate(clipID: UUID, into stems: [(kind: StemKind, derivedID: UUID)]) -> [MixClip] {
+    public mutating func prepareSeparation(clipID: UUID, kinds: [StemKind], songName: String) -> Bool {
+        guard let li = lanes.firstIndex(where: { $0.clips.contains { $0.id == clipID && $0.derivedID == nil } }),
+              !lanes.contains(where: { $0.waitingFor == clipID }) else { return false }
+        for (offset, kind) in kinds.enumerated() {
+            var lane = MixLane(name: DerivedKind.stem(kind).titled(songName), kind: kind)
+            lane.waitingFor = clipID
+            lanes.insert(lane, at: li + 1 + offset)
+        }
+        return true
+    }
+
+    /// Splits a whole-song clip into stems at the same place, covering the same stretch, and mutes the song
+    /// so nothing plays twice. Lanes waiting for this clip get their stem; a stem without one gets a new
+    /// lane under the song's. Returns the new clips; none when the clip is not there or is already a stem.
+    @discardableResult
+    public mutating func separate(clipID: UUID, into stems: [(kind: StemKind, derivedID: UUID)], songName: String) -> [MixClip] {
         guard let li = lanes.firstIndex(where: { $0.clips.contains { $0.id == clipID } }),
               let ci = lanes[li].clips.firstIndex(where: { $0.id == clipID }),
               lanes[li].clips[ci].derivedID == nil, !stems.isEmpty else { return [] }
         let song = lanes[li].clips[ci]
         lanes[li].clips[ci].muted = true
         var added: [MixClip] = []
-        for (offset, stem) in stems.enumerated() {
+        var insertAt = li + 1
+        for stem in stems {
             var clip = song
             clip.id = UUID()
             clip.derivedID = stem.derivedID
             clip.muted = false
-            var lane = MixLane(name: stem.kind.displayName, kind: stem.kind)
-            lane.clips = [clip]
-            lanes.insert(lane, at: li + 1 + offset)
+            if let w = lanes.firstIndex(where: { $0.waitingFor == clipID && $0.kind == stem.kind }) {
+                lanes[w].clips = [clip]
+                lanes[w].waitingFor = nil
+                insertAt = max(insertAt, w + 1)
+            } else {
+                var lane = MixLane(name: DerivedKind.stem(stem.kind).titled(songName), kind: stem.kind)
+                lane.clips = [clip]
+                lanes.insert(lane, at: insertAt)
+                insertAt += 1
+            }
             added.append(clip)
         }
+        // A waiting lane whose stem did not come stops waiting.
+        cancelSeparation(clipID: clipID)
         return added
+    }
+
+    /// Takes away the empty lanes waiting for this clip's stems (they were not made). A lane that has had
+    /// something put on it meanwhile stays, as an ordinary lane.
+    public mutating func cancelSeparation(clipID: UUID) {
+        lanes.removeAll { $0.waitingFor == clipID && $0.clips.isEmpty }
+        for i in lanes.indices where lanes[i].waitingFor == clipID { lanes[i].waitingFor = nil }
     }
 
     /// A folder mixer's mix, made into a library mix: the master's tempo and key become the mix's own,

@@ -4,10 +4,10 @@ import SwiftUI
 extension MixerView {
     // MARK: Data
 
-    /// The bar under the playhead, to the nearest bar.
+    /// The bar under the playhead, on the grid when Snap is on.
     var playheadBar: Double {
         guard let mix else { return 0 }
-        return max(0, (engine.currentTime / mix.barLength).rounded())
+        return snap.bar((scrubbing ?? engine.currentTime) / mix.barLength)
     }
 
     /// What the engine depends on: the clips, their files and how each is matched to the mix. Lane volume
@@ -93,7 +93,7 @@ extension MixerView {
             } else {
                 var stem: StemKind?
                 if case let .stem(kind) = source.derived?.kind { stem = kind }
-                var lane = MixLane(name: source.derived?.kind.displayName ?? source.track.displayName, kind: stem)
+                var lane = MixLane(name: source.name, kind: stem)
                 lane.clips = [clip]
                 mix.lanes.append(lane)
             }

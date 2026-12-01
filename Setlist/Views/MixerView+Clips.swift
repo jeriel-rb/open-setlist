@@ -2,11 +2,33 @@ import SetlistCore
 import SwiftUI
 
 extension MixerView {
+    /// Cuts at the playhead, as ⌘B does in CapCut: the selected clip when the playhead is on it, else every
+    /// clip the playhead crosses. Each becomes two clips that can be moved, trimmed or deleted on their own.
     func split() {
-        guard let id = selectedClip, let laneID = laneID(of: id), let mix, let clip = clip(id) else { return }
-        let rate = model.rate(of: clip, in: mix)
-        let bar = (engine.currentTime / mix.barLength).rounded()
-        updateLane(laneID) { $0.split(clipID: id, atBar: bar, barLength: mix.barLength, rate: rate) }
+        guard let mix else { return }
+        let bar = (scrubbing ?? engine.currentTime) / mix.barLength
+        let crosses = { (clip: MixClip) -> Bool in
+            let length = clip.length / model.rate(of: clip, in: mix) / mix.barLength
+            return clip.at < bar && bar < clip.at + length
+        }
+        let targets: [MixClip]
+        if let id = selectedClip, let selected = clip(id), crosses(selected) {
+            targets = [selected]
+        } else {
+            targets = mix.lanes.flatMap(\.clips).filter(crosses)
+        }
+        guard !targets.isEmpty else {
+            failure = "Put the playhead on a clip to cut it there."
+            return
+        }
+        failure = nil
+        let rates = Dictionary(uniqueKeysWithValues: targets.map { ($0.id, model.rate(of: $0, in: mix)) })
+        edit { m in
+            for target in targets {
+                guard let li = m.lanes.firstIndex(where: { $0.clips.contains { $0.id == target.id } }) else { continue }
+                m.lanes[li].split(clipID: target.id, atBar: bar, barLength: m.barLength, rate: rates[target.id] ?? 1)
+            }
+        }
     }
 
     func duplicate() {
@@ -114,7 +136,7 @@ extension MixerView {
         peaks[file.path] = []
         let path = file.path
         Task.detached(priority: .utility) {
-            let found = (try? Waveform.columns(of: file, perSecond: 20)) ?? []
+            let found = (try? Waveform.columns(of: file, perSecond: MixerStyle.columnsPerSecond)) ?? []
             await MainActor.run { peaks[path] = found }
         }
     }

@@ -843,14 +843,14 @@ final class AppModel {
         // song's stems are the ones being made right now (that task still finishes and splits).
         for trackID in pendingSeparations.keys where currentDerived?.trackID != trackID
             && job.tracks.contains(where: { $0.id == trackID }) {
-            pendingSeparations[trackID] = nil
+            giveUpSeparation(of: trackID)
         }
     }
 
     private func perform(_ task: DerivedTask) async {
         guard let job = self.job(id: task.jobID), let track = job.tracks.first(where: { $0.id == task.trackID }),
               let file = file(of: track, in: job) else {
-            pendingSeparations[task.trackID] = nil
+            giveUpSeparation(of: task.trackID)
             return
         }
         let kinds: [DerivedKind]

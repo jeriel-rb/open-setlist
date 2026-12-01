@@ -6,12 +6,15 @@ import Foundation
 /// green, highs blue), so a drop full of kick and bass shows red and a vocal break green.
 public struct WaveColumn: Equatable, Sendable {
     public let peak: Float
+    /// The column's average loudness (root mean square), drawn lighter inside the peaks as Audacity does.
+    public let rms: Float
     public let low: Float
     public let mid: Float
     public let high: Float
 
-    public init(peak: Float, low: Float, mid: Float, high: Float) {
+    public init(peak: Float, rms: Float, low: Float, mid: Float, high: Float) {
         self.peak = peak
+        self.rms = rms
         self.low = low
         self.mid = mid
         self.high = high
@@ -37,7 +40,7 @@ public enum Waveform {
         let high = filter(samples, [.highPass(highEdge, sampleRate), .highPass(highEdge, sampleRate)])
         return (0..<count).map { c in
             let range = (c * bin)..<((c + 1) * bin)
-            return WaveColumn(peak: min(1, peak(samples, range)), low: min(1, peak(low, range)),
+            return WaveColumn(peak: min(1, peak(samples, range)), rms: min(1, rms(samples, range)), low: min(1, peak(low, range)),
                               mid: min(1, peak(mid, range)), high: min(1, peak(high, range)))
         }
     }
@@ -47,6 +50,10 @@ public enum Waveform {
         guard var biquad = vDSP.Biquad(coefficients: sections.flatMap(\.coefficients), channelCount: 1,
                                        sectionCount: vDSP_Length(sections.count), ofType: Float.self) else { return samples }
         return biquad.apply(input: samples)
+    }
+
+    private static func rms(_ samples: [Float], _ range: Range<Int>) -> Float {
+        samples.withUnsafeBufferPointer { vDSP.rootMeanSquare(UnsafeBufferPointer(rebasing: $0[range])) }
     }
 
     /// The loudest sample in `range`, either way from zero.

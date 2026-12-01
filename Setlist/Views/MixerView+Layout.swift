@@ -3,7 +3,7 @@ import SwiftUI
 
 extension MixerView {
     /// Which mix, its tempo and key, and Export.
-    func header(_ mix: Mix) -> some View {
+    func mixBar(_ mix: Mix) -> some View {
         HStack(spacing: 12) {
             Picker("Mix", selection: Binding(get: { model.openMix?.id }, set: { model.openMixID = $0 })) {
                 ForEach(model.mixes) { m in Text(m.name).tag(UUID?.some(m.id)) }
@@ -63,6 +63,61 @@ extension MixerView {
                 .help("Render the mix to an MP3 in the Mixes folder.")
             }
         }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(MixerStyle.panel)
+    }
+
+    /// Audacity's toolbar: play, stop, to the start and the end, the time, snapping and zoom.
+    func toolbar(grid: MixEngine.Grid) -> some View {
+        HStack(spacing: 6) {
+            toolButton(engine.isPlaying ? "pause.fill" : "play.fill", help: "Play or pause (Space)",
+                       tint: engine.isPlaying ? nil : .green) { togglePlay() }
+                .disabled(!canPlay)
+            toolButton("stop.fill", help: "Stop and go back to the start") { stop() }
+            toolButton("backward.end.fill", help: "To the start (Home)") { moveTo(0) }
+            toolButton("forward.end.fill", help: "To the end (End)") { moveTo(grid.duration) }
+
+            Text(Self.timecode(scrubbing ?? engine.currentTime))
+                .font(.system(size: 17, weight: .medium, design: .monospaced))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 3)
+                .background(RoundedRectangle(cornerRadius: 5).fill(Color.black.opacity(0.35)))
+                .padding(.leading, 8)
+
+            Divider().frame(height: 18).padding(.horizontal, 6)
+
+            Toggle("Snap", isOn: $snap.isOn)
+                .toggleStyle(.checkbox)
+                .help("Clips, trims and the playhead land on the grid. Hold ⌥ to drag freely.")
+            Picker("Snap to", selection: $snap.unit) {
+                ForEach(MixerSnap.Unit.allCases) { unit in Text(unit.rawValue).tag(unit) }
+            }
+            .labelsHidden()
+            .frame(width: 80)
+            .disabled(!snap.isOn)
+
+            Divider().frame(height: 18).padding(.horizontal, 6)
+
+            toolButton("plus.magnifyingglass", help: "Zoom in (⌘+)") { zoomBy(1.5, duration: grid.duration) }
+            toolButton("minus.magnifyingglass", help: "Zoom out (⌘−)") { zoomBy(1 / 1.5, duration: grid.duration) }
+            toolButton("arrow.left.and.right", help: "Fit the whole mix (⌘0)") { zoom = nil }
+            Spacer()
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(MixerStyle.panel)
+    }
+
+    private func toolButton(_ symbol: String, help: String, tint: Color? = nil, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(tint ?? .primary)
+                .frame(width: 26, height: 22)
+        }
+        .buttonStyle(.bordered)
+        .help(help)
     }
 
     /// The selected clip: its song's own tempo and key, what it plays at in the mix, and a key and tempo of
@@ -94,9 +149,9 @@ extension MixerView {
             clipControls(clip, source: source, mix: mix, isOriginal: isOriginal)
         }
         .font(.callout)
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 12)
         .padding(.vertical, 6)
-        .background(RoundedRectangle(cornerRadius: 8).fill(Color.accentColor.opacity(0.08)))
+        .background(MixerStyle.panel)
     }
 
     /// The selected clip's own tempo and key, and the way back to the song as recorded or to the mix's.
@@ -133,32 +188,51 @@ extension MixerView {
         }
     }
 
-    var transport: some View {
-        HStack(spacing: 12) {
-            Button {
-                togglePlay()
-            } label: {
-                Image(systemName: engine.isPlaying ? "pause.fill" : "play.fill").frame(width: 18)
-            }
-            .help("Play or pause (Space)")
-            .disabled(!canPlay)
-            Text(JobStore.timestamp(scrubbing ?? engine.currentTime)).monospacedDigit().foregroundStyle(.secondary)
-            Slider(value: Binding(get: { scrubbing ?? engine.currentTime }, set: { scrubbing = $0 }), in: 0...max(engine.duration, 1)) { editing in
-                if !editing, let target = scrubbing {
-                    engine.seek(to: target)
-                    scrubbing = nil
-                }
-            }
-            Text(JobStore.timestamp(engine.duration)).monospacedDigit().foregroundStyle(.secondary)
+    // MARK: Playhead and zoom
+
+    /// "00h02m24.00s", the way Audacity shows the time.
+    static func timecode(_ seconds: Double) -> String {
+        let s = max(0, seconds)
+        return String(format: "%02dh%02dm%05.2fs", Int(s) / 3600, Int(s) / 60 % 60, s.truncatingRemainder(dividingBy: 60))
+    }
+
+    /// Points per second: the zoom picked, else whatever fits the whole mix into the visible width.
+    func pointsPerSecond(visibleWidth: CGFloat, duration: Double) -> Double {
+        let fit = Double(visibleWidth - 40) / max(duration, 30)
+        return min(maxPointsPerSecond(duration: duration), max(0.5, zoom ?? fit))
+    }
+
+    /// The closest zoom: 200 points a second, or less on a long mix so the timeline stays drawable.
+    private func maxPointsPerSecond(duration: Double) -> Double {
+        min(200, 20_000 / max(duration, 1))
+    }
+
+    func zoomBy(_ factor: Double, duration: Double) {
+        let current = pointsPerSecond(visibleWidth: timelineWidth, duration: duration)
+        zoom = min(maxPointsPerSecond(duration: duration), max(0.5, current * factor))
+    }
+
+    /// Moves the playhead: while dragging it only moves on screen; the music follows when the drag ends.
+    /// With Snap on it lands on the grid, as in Audacity.
+    func seek(_ seconds: Double, ended: Bool) {
+        guard let mix else { return }
+        let snapped = snap.bar(seconds / mix.barLength) * mix.barLength
+        if ended {
+            moveTo(snapped)
+        } else {
+            scrubbing = snapped
         }
     }
 
-    /// Below the lanes: drop here to put the song or stem on a lane of its own.
-    func newLaneDropZone(mix: Mix, grid: MixEngine.Grid) -> some View {
-        NewLaneDrop(isEmpty: mix.lanes.isEmpty) { item, fraction in
-            let totalBars = max(16, ceil(grid.duration / grid.barLength))
-            add(item, toLane: nil, atBar: mix.lanes.isEmpty ? 0 : (fraction * totalBars).rounded())
-        }
+    func moveTo(_ seconds: Double) {
+        let target = min(max(0, seconds), max(engine.duration, 0))
+        engine.seek(to: target)
+        scrubbing = nil
+    }
+
+    func stop() {
+        engine.pause()
+        moveTo(0)
     }
 
     /// The key the mix's Key list marks "(original)": the selected clip's song's own key, else that of the
@@ -186,11 +260,18 @@ extension MixerView {
         let noClip = typingNow || selectedClip == nil
         return Group {
             Button("Play") { togglePlay() }.keyboardShortcut(.space, modifiers: []).disabled(typingNow || !canPlay)
-            Button("Split") { split() }.keyboardShortcut("e", modifiers: .command).disabled(noClip)
+            // ⌘B as in CapCut, ⌘I as in Audacity: cut at the playhead.
+            Button("Split") { split() }.keyboardShortcut("b", modifiers: .command).disabled(typingNow)
+            Button("Split ") { split() }.keyboardShortcut("i", modifiers: .command).disabled(typingNow)
             Button("Duplicate") { duplicate() }.keyboardShortcut("d", modifiers: .command).disabled(noClip)
             Button("Copy") { copy() }.keyboardShortcut("c", modifiers: .command).disabled(noClip)
             Button("Paste") { paste() }.keyboardShortcut("v", modifiers: .command).disabled(typingNow || clipboard == nil)
             Button("Delete") { deleteSelected() }.keyboardShortcut(.delete, modifiers: []).disabled(noClip)
+            Button("Zoom In") { zoomBy(1.5, duration: grid.duration) }.keyboardShortcut("=", modifiers: .command)
+            Button("Zoom Out") { zoomBy(1 / 1.5, duration: grid.duration) }.keyboardShortcut("-", modifiers: .command)
+            Button("Fit") { zoom = nil }.keyboardShortcut("0", modifiers: .command)
+            Button("Start") { moveTo(0) }.keyboardShortcut(.home, modifiers: []).disabled(typingNow)
+            Button("End") { moveTo(grid.duration) }.keyboardShortcut(.end, modifiers: []).disabled(typingNow)
         }
         .opacity(0)
         .frame(width: 0, height: 0)

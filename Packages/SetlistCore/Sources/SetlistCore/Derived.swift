@@ -13,6 +13,14 @@ public enum DerivedKind: Codable, Hashable, Sendable {
     /// A pitch-shifted copy in another Camelot key.
     case key(camelot: String)
 
+    /// A copy's title, its kind first: "[Vocals] One Chance - Knock2", "[8A] One Chance - Knock2".
+    public func titled(_ song: String) -> String {
+        switch self {
+        case let .stem(kind): "[\(kind.displayName)] \(song)"
+        case let .key(camelot): "[\(camelot)] \(song)"
+        }
+    }
+
     /// Added to the song's file name: "01 - A - B [Vocals].mp3", "01 - A - B (9A).mp3".
     public var suffix: String {
         switch self {

@@ -11,7 +11,8 @@ extension AppModel {
         let file: URL
         var bpm: Int? { derived?.bpm ?? track.bpm }
         var key: String? { derived?.key ?? track.key }
-        var name: String { derived.map { track.displayName + $0.kind.suffix } ?? track.displayName }
+        /// "One Chance - Knock2", or "[Vocals] One Chance - Knock2" for a stem: what a clip and its lane are called.
+        var name: String { derived.map { $0.kind.titled(track.displayName) } ?? track.displayName }
     }
 
     /// What can be dragged from the browser into a lane: a song, or one of its stems or key copies.
@@ -52,6 +53,7 @@ extension AppModel {
             moved = true
         }
         mixes = loaded
+        resolveWaitingLanes()
         guard moved else { return }
         // The folders let go of their mixes only once the library file has them.
         do { try store.saveMixes(mixes) } catch {
@@ -188,13 +190,53 @@ extension AppModel {
               let clip = mix.lanes.flatMap(\.clips).first(where: { $0.id == clipID }), clip.derivedID == nil,
               let source = source(of: clip) else { return }
         if let stems = finishedStems(of: source.track) {
-            mix.separate(clipID: clipID, into: stems)
+            mix.separate(clipID: clipID, into: stems, songName: source.track.displayName)
             saveMix(mix)
             return
         }
         guard isSettled(source.job) else { return }
         pendingSeparations[source.track.id] = (mixID, clipID)
+        // The stem lanes appear at once, each showing its stem's progress; the song plays on meanwhile.
+        mix.prepareSeparation(clipID: clipID, kinds: StemKind.allCases, songName: source.track.displayName)
+        saveMix(mix)
         extractStems(StemKind.allCases, from: [source.track], in: source.job)
+    }
+
+    /// How far along a waiting stem lane's stem is: "Waiting" until its turn, then a percentage, or
+    /// "Failed". nil for a lane that is not waiting.
+    func stemProgress(of lane: MixLane, in mix: Mix) -> (text: String, fraction: Double?)? {
+        guard let clipID = lane.waitingFor, let kind = lane.kind,
+              let song = mix.lanes.flatMap(\.clips).first(where: { $0.id == clipID }),
+              let jobID = song.jobID, let track = job(id: jobID)?.tracks.first(where: { $0.id == song.trackID }) else { return nil }
+        // A stem made before stays "done" until its new run starts, so only working and failed say more.
+        switch track.derived?.first(where: { $0.kind == .stem(kind) })?.status {
+        case .working:
+            let note = track.derived?.first(where: { $0.kind == .stem(kind) })?.note
+            return ("Extracting", note.flatMap { Double($0.dropLast()) }.map { $0 / 100 } ?? 0)
+        case .failed: return ("The stem was not made", nil)
+        default: return ("Waiting", nil)
+        }
+    }
+
+    /// Stem lanes left waiting by a run the app did not live to finish: filled when the stems got made,
+    /// else taken away. Runs when the mixes are loaded.
+    func resolveWaitingLanes() {
+        for m in mixes.indices {
+            var mix = mixes[m]
+            for clipID in Set(mix.lanes.compactMap(\.waitingFor)) {
+                guard let song = mix.lanes.flatMap(\.clips).first(where: { $0.id == clipID }),
+                      pendingSeparations[song.trackID]?.clipID != clipID else { continue }
+                if let source = source(of: song), let stems = finishedStems(of: source.track) {
+                    mix.separate(clipID: clipID, into: stems, songName: source.track.displayName)
+                } else {
+                    mix.cancelSeparation(clipID: clipID)
+                }
+            }
+            if mix != mixes[m] {
+                mixes[m] = mix
+                saveMixes()
+            }
+        }
     }
 
     /// True while the song of this clip has its stems made for Separate Stems.
@@ -213,12 +255,20 @@ extension AppModel {
                 guard task.trackID == trackID, case .stems = task.work else { return false }
                 return true
             }
-            if !moreToCome { pendingSeparations[trackID] = nil }
+            if !moreToCome { giveUpSeparation(of: trackID) }
             return
         }
         pendingSeparations[trackID] = nil
         guard var mix = mixes.first(where: { $0.id == pending.mixID }) else { return }
-        mix.separate(clipID: pending.clipID, into: stems)
+        mix.separate(clipID: pending.clipID, into: stems, songName: track.displayName)
+        saveMix(mix, open: false)
+    }
+
+    /// Stops waiting for a song's stems: its waiting lanes go.
+    func giveUpSeparation(of trackID: UUID) {
+        guard let pending = pendingSeparations.removeValue(forKey: trackID),
+              var mix = mixes.first(where: { $0.id == pending.mixID }) else { return }
+        mix.cancelSeparation(clipID: pending.clipID)
         saveMix(mix, open: false)
     }
 

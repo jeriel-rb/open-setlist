@@ -19,6 +19,8 @@ final class WaveformTests: XCTestCase {
         XCTAssertGreaterThan(c.low, 2 * c.mid)
         XCTAssertGreaterThan(c.low, 4 * c.high)
         XCTAssertEqual(c.peak, 0.8, accuracy: 0.01)
+        // The average loudness, drawn lighter inside the peaks the way Audacity does: a sine's is peak / √2.
+        XCTAssertEqual(c.rms, Float(0.8 / 2.0.squareRoot()), accuracy: 0.01)
     }
 
     func testAMidToneIsMostlyMid() {
@@ -35,7 +37,7 @@ final class WaveformTests: XCTestCase {
 
     func testSilenceAndShortInput() {
         XCTAssertEqual(Waveform.columns(samples: [Float](repeating: 0, count: 1600), sampleRate: 16000, perSecond: 20),
-                       [WaveColumn](repeating: WaveColumn(peak: 0, low: 0, mid: 0, high: 0), count: 2))
+                       [WaveColumn](repeating: WaveColumn(peak: 0, rms: 0, low: 0, mid: 0, high: 0), count: 2))
         // Less than one column: nothing to draw.
         XCTAssertEqual(Waveform.columns(samples: [0.5, -0.5], sampleRate: 16000, perSecond: 20), [])
     }

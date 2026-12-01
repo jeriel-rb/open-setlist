@@ -103,9 +103,9 @@ final class LibraryMixTests: XCTestCase {
         songLane.clips = [song]
         mix.lanes = [songLane, MixLane(name: "After")]
 
-        let added = mix.separate(clipID: song.id, into: [(.vocals, vocals), (.drums, drums)])
+        let added = mix.separate(clipID: song.id, into: [(.vocals, vocals), (.drums, drums)], songName: "A - B")
         XCTAssertEqual(added.count, 2)
-        XCTAssertEqual(mix.lanes.map(\.name), ["Song", "Vocals", "Drums", "After"])
+        XCTAssertEqual(mix.lanes.map(\.name), ["Song", "[Vocals] A - B", "[Drums] A - B", "After"])
         XCTAssertEqual(mix.lanes[1].kind, .vocals)
         let stem = mix.lanes[1].clips[0]
         XCTAssertEqual(stem.jobID, job)
@@ -118,8 +118,56 @@ final class LibraryMixTests: XCTestCase {
         XCTAssertEqual(mix.lanes[2].clips[0].derivedID, drums)
         XCTAssertTrue(mix.lanes[0].clips[0].muted)
         // A stem clip, or a clip that is not there, cannot be separated.
-        XCTAssertEqual(mix.separate(clipID: stem.id, into: [(.bass, UUID())]), [])
-        XCTAssertEqual(mix.separate(clipID: UUID(), into: [(.bass, UUID())]), [])
+        XCTAssertEqual(mix.separate(clipID: stem.id, into: [(.bass, UUID())], songName: "A - B"), [])
+        XCTAssertEqual(mix.separate(clipID: UUID(), into: [(.bass, UUID())], songName: "A - B"), [])
+    }
+
+    func testStemLanesAppearAtOnceAndFillWhenTheStemsAreDone() {
+        let job = UUID(), track = UUID()
+        var mix = Mix(name: "m", bpm: 128)
+        var songLane = MixLane(name: "Song")
+        let song = MixClip(jobID: job, trackID: track, derivedID: nil, sourceStart: 0, length: 120, at: 4)
+        songLane.clips = [song]
+        mix.lanes = [songLane, MixLane(name: "After")]
+
+        // While the stems are made: empty lanes under the song, waiting for it; the song still plays.
+        XCTAssertTrue(mix.prepareSeparation(clipID: song.id, kinds: StemKind.allCases, songName: "A - B"))
+        XCTAssertEqual(mix.lanes.map(\.name), ["Song", "[Vocals] A - B", "[Drums] A - B", "[Bass] A - B", "[Other] A - B", "After"])
+        XCTAssertEqual(mix.lanes[1].waitingFor, song.id)
+        XCTAssertEqual(mix.lanes[1].clips, [])
+        XCTAssertFalse(mix.lanes[0].clips[0].muted)
+        // Asking again adds nothing.
+        XCTAssertFalse(mix.prepareSeparation(clipID: song.id, kinds: StemKind.allCases, songName: "A - B"))
+        XCTAssertEqual(mix.lanes.count, 6)
+
+        // Done: the waiting lanes get their stems, nothing new is added, and the song goes quiet.
+        let ids = StemKind.allCases.map { (kind: $0, derivedID: UUID()) }
+        let added = mix.separate(clipID: song.id, into: ids, songName: "A - B")
+        XCTAssertEqual(added.count, 4)
+        XCTAssertEqual(mix.lanes.count, 6)
+        XCTAssertEqual(mix.lanes[2].clips.first?.derivedID, ids[1].derivedID)
+        XCTAssertEqual(mix.lanes[2].clips.first?.at, 4)
+        XCTAssertNil(mix.lanes[2].waitingFor)
+        XCTAssertTrue(mix.lanes[0].clips[0].muted)
+    }
+
+    func testAFailedSeparationTakesItsWaitingLanesAway() {
+        var mix = Mix(name: "m", bpm: 128)
+        var songLane = MixLane(name: "Song")
+        let song = MixClip(jobID: UUID(), trackID: UUID(), derivedID: nil, sourceStart: 0, length: 60, at: 0)
+        songLane.clips = [song]
+        mix.lanes = [songLane]
+        mix.prepareSeparation(clipID: song.id, kinds: [.vocals, .drums], songName: "A - B")
+        // A lane the user has put something on in the meantime stays.
+        mix.lanes[2].clips = [MixClip(jobID: UUID(), trackID: UUID(), derivedID: nil, sourceStart: 0, length: 10, at: 0)]
+        mix.cancelSeparation(clipID: song.id)
+        XCTAssertEqual(mix.lanes.map(\.name), ["Song", "[Drums] A - B"])
+        XCTAssertNil(mix.lanes[1].waitingFor)
+    }
+
+    func testCopiesAreTitledWithTheirKindFirst() {
+        XCTAssertEqual(DerivedKind.stem(.vocals).titled("One Chance - Knock2"), "[Vocals] One Chance - Knock2")
+        XCTAssertEqual(DerivedKind.key(camelot: "8A").titled("One Chance - Knock2"), "[8A] One Chance - Knock2")
     }
 
     func testAFolderMixMovesToTheLibrary() {
