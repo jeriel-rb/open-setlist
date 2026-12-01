@@ -14,7 +14,7 @@ struct MixerView: View {
     @State var engine = MixEngine()
     @State var selectedClip: UUID?
     @State var clipboard: MixClip?
-    @State var peaks: [String: [Float]] = [:]
+    @State var peaks: [String: [WaveColumn]] = [:]
     @State var exporting = false
     @State var exportName = ""
     @State var renamingMix = false

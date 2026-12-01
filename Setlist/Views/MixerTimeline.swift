@@ -22,7 +22,7 @@ struct TimelineLane: View {
     let mix: Mix
     let grid: MixEngine.Grid
     /// Waveforms by file path.
-    let peaks: [String: [Float]]
+    let peaks: [String: [WaveColumn]]
     @Binding var selected: UUID?
     let playhead: Double
     let onSeek: (Double) -> Void
@@ -80,8 +80,8 @@ struct TimelineLane: View {
         let name = source?.name ?? "Missing file"
         return ClipBody(name: model.isSeparating(clip) ? name + " · making stems…" : name,
                         key: source?.key, selected: selected == clip.id, muted: clip.muted || source == nil,
-                        waveform: WaveformShape(peaks: source.flatMap { peaks[$0.file.path] } ?? [], from: clip.sourceStart,
-                                                length: clip.length, perSecond: 20))
+                        waveform: ClipWaveform(columns: source.flatMap { peaks[$0.file.path] } ?? [], from: clip.sourceStart,
+                                               length: clip.length, perSecond: 20, muted: clip.muted || source == nil))
             .frame(width: w)
             .offset(x: at * perBar)
             .contentShape(Rectangle())
@@ -167,58 +167,79 @@ private struct BarLines: View {
     }
 }
 
-/// A clip's block: its key colour, waveform and name. A muted clip, or one whose file is gone, is grey.
+/// A clip's block: the song's name on a strip of its key's colour, over its waveform in colour on dark, the
+/// way rekordbox shows a track. A muted clip, or one whose file is gone, is grey.
 private struct ClipBody: View {
     let name: String
     let key: String?
     let selected: Bool
     let muted: Bool
-    let waveform: WaveformShape
+    let waveform: ClipWaveform
 
     var body: some View {
         ZStack(alignment: .topLeading) {
             RoundedRectangle(cornerRadius: 5)
-                .fill((muted ? Color.gray : CamelotColor.color(for: key ?? "1A")).opacity(selected ? 0.55 : 0.35))
+                .fill(Color(white: selected ? 0.16 : 0.1))
             waveform
-                .fill(.white.opacity(muted ? 0.3 : 0.75))
-                .padding(.vertical, 4)
+                .padding(.top, 16)
+                .padding(.bottom, 3)
+                .opacity(muted ? 0.35 : 1)
             HStack(spacing: 4) {
                 if muted { Image(systemName: "speaker.slash.fill") }
                 Text(name).lineLimit(1)
             }
             .font(.caption2)
+            .foregroundStyle(.white)
             .padding(.horizontal, 6)
-            .padding(.top, 3)
+            .frame(maxWidth: .infinity, minHeight: 15, alignment: .leading)
+            .background((muted ? Color.gray : CamelotColor.color(for: key ?? "1A")).opacity(0.75))
             RoundedRectangle(cornerRadius: 5)
-                .strokeBorder(selected ? Color.accentColor : .white.opacity(0.25), lineWidth: selected ? 2 : 1)
+                .strokeBorder(selected ? Color.accentColor : .white.opacity(0.2), lineWidth: selected ? 2 : 1)
         }
+        .clipShape(RoundedRectangle(cornerRadius: 5))
     }
 }
 
-/// A clip's waveform: the audio's peaks between `from` and `from + length` seconds, as a bar chart.
-private struct WaveformShape: Shape {
-    let peaks: [Float]
+/// A clip's waveform between `from` and `from + length` seconds, one bar per two points, coloured like
+/// rekordbox's RGB view: bass red, mids green, highs blue. A kick-and-bass drop reads red, a vocal green,
+/// hi-hats blue. Muted clips are drawn grey.
+private struct ClipWaveform: View {
+    let columns: [WaveColumn]
     let from: Double
     let length: Double
     let perSecond: Int
+    let muted: Bool
 
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        let first = Int(from * Double(perSecond)), count = Int(length * Double(perSecond))
-        guard count > 0, !peaks.isEmpty else { return path }
-        let columns = max(1, Int(rect.width / 2))
-        let mid = rect.midY
-        for c in 0..<columns {
-            let i0 = first + c * count / columns, i1 = max(i0 + 1, first + (c + 1) * count / columns)
-            // Past the end of the audio (a clip saved longer than its file) there is nothing to draw;
-            // a range with its start after its end would trap.
-            let lower = max(0, i0), upper = min(i1, peaks.count)
-            guard lower < upper else { break }
-            var peak: Float = 0
-            for i in lower..<upper { peak = max(peak, peaks[i]) }
-            let h = CGFloat(peak) * rect.height / 2
-            path.addRect(CGRect(x: rect.minX + CGFloat(c) * 2, y: mid - h, width: 1.5, height: max(1, 2 * h)))
+    var body: some View {
+        Canvas { context, size in
+            let first = Int(from * Double(perSecond)), count = Int(length * Double(perSecond))
+            guard count > 0, !columns.isEmpty else { return }
+            let bars = max(1, Int(size.width / 2))
+            let mid = size.height / 2
+            for b in 0..<bars {
+                let i0 = first + b * count / bars, i1 = max(i0 + 1, first + (b + 1) * count / bars)
+                // Past the end of the audio there is nothing to draw (a clip saved longer than its file).
+                let lower = max(0, i0), upper = min(i1, columns.count)
+                guard lower < upper else { break }
+                var peak: Float = 0, low: Float = 0, midBand: Float = 0, high: Float = 0
+                for i in lower..<upper {
+                    let c = columns[i]
+                    peak = max(peak, c.peak); low = max(low, c.low); midBand = max(midBand, c.mid); high = max(high, c.high)
+                }
+                let h = CGFloat(peak) * size.height / 2
+                let rect = CGRect(x: CGFloat(b) * 2, y: mid - h, width: 1.6, height: max(1, 2 * h))
+                context.fill(Path(rect), with: .color(muted ? Color(white: 0.6) : Self.color(low: low, mid: midBand, high: high)))
+            }
         }
-        return path
+    }
+
+    /// Bass red, mids green, highs blue. Each band is cubed before they are mixed, so the strongest one sets
+    /// the colour clearly (a drop with some mids in it is still red, not orange); the brightest channel is
+    /// full, so quiet parts keep their colour.
+    static func color(low: Float, mid: Float, high: Float) -> Color {
+        let r = Double(low * low * low), g = Double(mid * mid * mid), b = Double(high * high * high)
+        let top = max(r, g, b)
+        guard top > 0 else { return Color(white: 0.5) }
+        return Color(red: r / top, green: g / top, blue: b / top)
     }
 }

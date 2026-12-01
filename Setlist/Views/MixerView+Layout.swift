@@ -43,11 +43,11 @@ extension MixerView {
                     Text("As recorded").tag(String?.none)
                     Divider()
                     ForEach(CamelotKey.all, id: \.self) { key in
-                        Text("\(key)  \(KeyBadge.name(of: key))").tag(String?.some(key))
+                        Text("\(key)  \(KeyBadge.name(of: key))\(key == originalKey ? "  (original)" : "")").tag(String?.some(key))
                     }
                 }
                 .labelsHidden()
-                .frame(width: 150)
+                .frame(width: 210)
                 .help("Every clip is shifted to this key. “As recorded” plays each in its own key.")
             }
             Spacer()
@@ -114,11 +114,11 @@ extension MixerView {
                     Text(mix.key.map { "Follow mix (\($0))" } ?? "Follow mix").tag(String?.none)
                     Divider()
                     ForEach(CamelotKey.all, id: \.self) { key in
-                        Text("\(key)  \(KeyBadge.name(of: key))\(key == source.key ? "  · original" : "")").tag(String?.some(key))
+                        Text("\(key)  \(KeyBadge.name(of: key))\(key == source.key ? "  (original)" : "")").tag(String?.some(key))
                     }
                 }
                 .labelsHidden()
-                .frame(width: 170)
+                .frame(width: 210)
             }
             if isOriginal {
                 Button("Follow Mix") { updateClip(clip.id) { $0.key = nil; $0.followsTempo = true } }
@@ -159,6 +159,13 @@ extension MixerView {
             let totalBars = max(16, ceil(grid.duration / grid.barLength))
             add(item, toLane: nil, atBar: mix.lanes.isEmpty ? 0 : (fraction * totalBars).rounded())
         }
+    }
+
+    /// The key the mix's Key list marks "(original)": the selected clip's song's own key, else that of the
+    /// song that gave the mix its key (the first one added).
+    var originalKey: String? {
+        let shown = selectedClip.flatMap(clip) ?? mix?.lanes.first(where: { !$0.clips.isEmpty })?.clips.first
+        return shown.flatMap { model.source(of: $0)?.key }
     }
 
     var canPlay: Bool { engine.duration > 0 && mix?.lanes.isEmpty == false }

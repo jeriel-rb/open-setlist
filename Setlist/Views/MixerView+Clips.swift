@@ -114,7 +114,7 @@ extension MixerView {
         peaks[file.path] = []
         let path = file.path
         Task.detached(priority: .utility) {
-            let found = (try? AudioLoader.peaks(of: file, perSecond: 20)) ?? []
+            let found = (try? Waveform.columns(of: file, perSecond: 20)) ?? []
             await MainActor.run { peaks[path] = found }
         }
     }
