@@ -142,6 +142,18 @@ final class MixClipTests: XCTestCase {
         XCTAssertEqual(lane.clips[0].length, 2, accuracy: 1e-9)
     }
 
+    func testTrimNeverRunsPastTheEndOfTheAudio() {
+        // 40.5 s of stem from 0.5 s in: the audio ends at 41 s. At rate 2, a bar (2 s) plays 4 s of it.
+        var lane = self.lane(with: [MixClip(trackID: UUID(), derivedID: UUID(), sourceStart: 0.5, length: 20, at: 0)])
+        let id = lane.clips[0].id
+        // Dragging the end out to bar 100 asks for 400 s of audio; only 40.5 s are left after the start.
+        lane.trim(clipID: id, startBar: nil, endBar: 100, barLength: 2, rate: 2, sourceDuration: 41)
+        XCTAssertEqual(lane.clips[0].length, 40.5, accuracy: 1e-9)
+        // Without a known duration the end is free, as before.
+        lane.trim(clipID: id, startBar: nil, endBar: 20, barLength: 2, rate: 2)
+        XCTAssertEqual(lane.clips[0].length, 80, accuracy: 1e-9)
+    }
+
     func testClipsRoundTrip() throws {
         var mix = Mix(name: "m", masterTrackID: nil)
         var lane = mix.lane(.drums)

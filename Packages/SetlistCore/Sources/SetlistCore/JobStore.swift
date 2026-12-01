@@ -20,6 +20,27 @@ public struct JobStore: Sendable {
         url.lastPathComponent == "Setlist" ? url : url.appendingPathComponent("Setlist", isDirectory: true)
     }
 
+    /// The mixer's mixes, kept for the whole library in one hidden file at its root.
+    public static let mixesFileName = ".mixes.json"
+
+    /// The library's mixes. A file that cannot be read is moved aside (`.mixes-unreadable-<time>.json`)
+    /// rather than left for the next save to write over.
+    public func loadMixes() -> [Mix] {
+        let url = root.appendingPathComponent(Self.mixesFileName)
+        guard let data = try? Data(contentsOf: url) else { return [] }
+        if let mixes = try? JSONDecoder().decode([Mix].self, from: data) { return mixes }
+        let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
+        try? FileManager.default.moveItem(at: url, to: root.appendingPathComponent(".mixes-unreadable-\(stamp).json"))
+        return []
+    }
+
+    public func saveMixes(_ mixes: [Mix]) throws {
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try encoder.encode(mixes).write(to: root.appendingPathComponent(Self.mixesFileName), options: .atomic)
+    }
+
     /// Moves every job folder (a folder holding `job.json`) from this root into `newRoot`, creating it.
     /// A folder whose name is already taken there stays where it is and is listed in `skipped`; other files
     /// and folders are left alone.
@@ -27,6 +48,9 @@ public struct JobStore: Sendable {
         let fm = FileManager.default
         try fm.createDirectory(at: newRoot, withIntermediateDirectories: true)
         guard fm.fileExists(atPath: root.path) else { return (0, []) }
+        // The mixes go first: the app switches to the new place even when a folder fails to move, and
+        // mixes left behind would vanish from it. Clips name folders by id, so they find them anywhere.
+        moveMixes(to: JobStore(root: newRoot))
         var moved = 0
         var skipped: [String] = []
         let entries = try fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
@@ -41,6 +65,18 @@ public struct JobStore: Sendable {
             moved += 1
         }
         return (moved, skipped)
+    }
+
+    /// Adds this library's mixes to `other`'s, after its own (a mix both have is kept once, as `other` has
+    /// it), and removes them here once they are safely written there.
+    private func moveMixes(to other: JobStore) {
+        let file = root.appendingPathComponent(Self.mixesFileName)
+        guard FileManager.default.fileExists(atPath: file.path) else { return }
+        let ours = loadMixes()
+        let theirs = other.loadMixes()
+        let merged = theirs + ours.filter { mix in !theirs.contains { $0.id == mix.id } }
+        guard (try? other.saveMixes(merged)) != nil else { return }
+        try? FileManager.default.removeItem(at: file)
     }
 
     /// File names are capped well under the 255-byte limit, leaving room for the `NN - ` prefix and
@@ -318,8 +354,10 @@ public extension JobStore {
 
     /// Takes one song out of the job. Its file, when it has one, goes to the Trash (or to `discard`,
     /// which tests use in place of the Trash). The other songs keep their numbers.
-    func deleteTrack(_ id: Track.ID, from job: inout Job, discard: ((URL) throws -> Void)? = nil) throws {
-        guard let i = job.tracks.firstIndex(where: { $0.id == id }) else { return }
+    /// Returns where each file went in the Trash, so an undo can put it back.
+    @discardableResult
+    func deleteTrack(_ id: Track.ID, from job: inout Job, discard: ((URL) throws -> Void)? = nil) throws -> [TrashedFile] {
+        guard let i = job.tracks.firstIndex(where: { $0.id == id }) else { return [] }
         let dir = try directory(for: &job)
         var files: [URL] = []
         if let file = file(of: job.tracks[i], in: dir) { files.append(file) }
@@ -327,28 +365,43 @@ public extension JobStore {
             let url = dir.appendingPathComponent(d.fileName)
             if FileManager.default.fileExists(atPath: url.path) { files.append(url) }
         }
-        for file in files { try discardFile(file, discard) }
+        let trashed = try files.compactMap { try discardFile($0, discard) }
         job.tracks.remove(at: i)
         try save(job)
         try? writeTracklist(job)
         try? writeFailed(job)
+        return trashed
     }
 
     /// Takes one stem or key copy out of its song and trashes its file (or hands it to `discard`).
-    func deleteDerived(_ id: DerivedFile.ID, from job: inout Job, discard: ((URL) throws -> Void)? = nil) throws {
+    @discardableResult
+    func deleteDerived(_ id: DerivedFile.ID, from job: inout Job, discard: ((URL) throws -> Void)? = nil) throws -> [TrashedFile] {
         for t in job.tracks.indices {
             guard let d = job.tracks[t].derived?.firstIndex(where: { $0.id == id }) else { continue }
             let dir = try directory(for: &job)
             let url = dir.appendingPathComponent(job.tracks[t].derived![d].fileName)
-            if FileManager.default.fileExists(atPath: url.path) { try discardFile(url, discard) }
+            let trashed = FileManager.default.fileExists(atPath: url.path) ? try discardFile(url, discard) : nil
             job.tracks[t].derived!.remove(at: d)
             try save(job)
-            return
+            return trashed.map { [$0] } ?? []
         }
+        return []
     }
 
-    private func discardFile(_ file: URL, _ discard: ((URL) throws -> Void)?) throws {
-        if let discard { try discard(file) } else { try FileManager.default.trashItem(at: file, resultingItemURL: nil) }
+    /// A file moved to the Trash: where it was, and where it is now.
+    struct TrashedFile: Equatable, Sendable {
+        public let original: URL
+        public let inTrash: URL
+    }
+
+    private func discardFile(_ file: URL, _ discard: ((URL) throws -> Void)?) throws -> TrashedFile? {
+        if let discard {
+            try discard(file)
+            return nil
+        }
+        var resulting: NSURL?
+        try FileManager.default.trashItem(at: file, resultingItemURL: &resulting)
+        return (resulting as URL?).map { TrashedFile(original: file, inTrash: $0) }
     }
 
     /// Where a song's stem or key copy is, when the file exists.

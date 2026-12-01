@@ -121,6 +121,8 @@ public enum JobKind: String, Codable, Sendable {
     case link
     /// A single YouTube mix identified track by track.
     case youtubeSet
+    /// The folder the mixer exports to, made on the first export.
+    case mixes
 }
 
 public struct Job: Codable, Equatable, Identifiable, Sendable {
@@ -247,6 +249,29 @@ public extension Job {
         return (copy, added)
     }
 
+    /// The job with deleted songs and stems put back from `before`, each where it was. Everything else
+    /// stays as it is now; entries that are already back are not added twice.
+    func restoring(tracks trackIDs: Set<Track.ID>, derived derivedIDs: Set<DerivedFile.ID>, from before: Job) -> Job {
+        var copy = self
+        for (position, old) in before.tracks.enumerated() {
+            if trackIDs.contains(old.id), !copy.tracks.contains(where: { $0.id == old.id }) {
+                // After the song that came before it, when that one is still there; else at the same place.
+                let previous = before.tracks[..<position].last { prev in copy.tracks.contains { $0.id == prev.id } }
+                let at = previous.flatMap { prev in copy.tracks.firstIndex { $0.id == prev.id } }.map { $0 + 1 } ?? min(position, copy.tracks.count)
+                copy.tracks.insert(old, at: at)
+                continue
+            }
+            guard let t = copy.tracks.firstIndex(where: { $0.id == old.id }) else { continue }
+            for (dPosition, d) in (old.derived ?? []).enumerated() where derivedIDs.contains(d.id) {
+                var list = copy.tracks[t].derived ?? []
+                guard !list.contains(where: { $0.id == d.id }) else { continue }
+                list.insert(d, at: min(dPosition, list.count))
+                copy.tracks[t].derived = list
+            }
+        }
+        return copy
+    }
+
     /// Failed and cancelled tracks go back to pending so `Downloader.downloadAll` picks them up again.
     func resettingForRetry() -> Job {
         var copy = self
@@ -266,6 +291,7 @@ public extension Job {
         case .pasteList: "text.alignleft"
         case .link: "link"
         case .youtubeSet: "brand-youtube"
+        case .mixes: "slider.horizontal.3"
         }
     }
 

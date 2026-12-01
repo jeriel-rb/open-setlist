@@ -1,12 +1,17 @@
 import Foundation
 
-/// One lane of the mixer: a stem of one kind from one song in the folder, with how it is played.
-public struct MixLane: Codable, Equatable, Sendable {
-    public var kind: StemKind
-    /// The song the stem belongs to, and the stem file itself. Both nil: the lane is empty.
+/// One lane of the mixer: clips of songs or stems from any folder, with the lane's volume and mute.
+public struct MixLane: Codable, Equatable, Identifiable, Sendable {
+    public var id = UUID()
+    /// What the lane is called. Lanes from the four-lane mixer are named after their stem kind.
+    public var name: String
+    /// The stem kind the lane was made for, when it was: the four-lane mixer's lanes, and the lanes
+    /// Separate Stems adds. nil for a lane of your own.
+    public var kind: StemKind?
+    /// The four-lane mixer's oldest lanes played one stem whole: the song and the stem file.
     public var trackID: UUID?
     public var derivedID: UUID?
-    /// 0…1.5; 1 is the stem as it is.
+    /// 0…1.5; 1 is the audio as it is.
     public var gain: Double = 1
     public var muted = false
     /// Whole bars the lane is moved later (or earlier when negative), on top of the first-beat line-up.
@@ -14,7 +19,32 @@ public struct MixLane: Codable, Equatable, Sendable {
     public var nudgeMilliseconds = 0
 
     public init(kind: StemKind) {
+        self.name = kind.displayName
         self.kind = kind
+    }
+
+    public init(name: String, kind: StemKind? = nil) {
+        self.name = name
+        self.kind = kind
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, kind, trackID, derivedID, gain, muted, nudgeBars, nudgeMilliseconds, clips
+    }
+
+    /// Lanes saved before lanes had ids and names get them here.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        kind = try c.decodeIfPresent(StemKind.self, forKey: .kind)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? kind?.displayName ?? "Lane"
+        trackID = try c.decodeIfPresent(UUID.self, forKey: .trackID)
+        derivedID = try c.decodeIfPresent(UUID.self, forKey: .derivedID)
+        gain = try c.decodeIfPresent(Double.self, forKey: .gain) ?? 1
+        muted = try c.decodeIfPresent(Bool.self, forKey: .muted) ?? false
+        nudgeBars = try c.decodeIfPresent(Int.self, forKey: .nudgeBars) ?? 0
+        nudgeMilliseconds = try c.decodeIfPresent(Int.self, forKey: .nudgeMilliseconds) ?? 0
+        clips = try c.decodeIfPresent([MixClip].self, forKey: .clips) ?? []
     }
 
     /// The pieces of stems the lane plays, in timeline order. Empty for a mix from before clips existed:
@@ -41,9 +71,12 @@ public struct MixLane: Codable, Equatable, Sendable {
         let sourceOffset = offsetBars * barLength * rate
         var first = clip
         first.length = sourceOffset
-        var second = MixClip(trackID: clip.trackID, derivedID: clip.derivedID, sourceStart: clip.sourceStart + sourceOffset,
-                             length: clip.length - sourceOffset, at: bar)
+        // The second half is the same audio from further in: same folder, song, stem and mute.
+        var second = clip
         second.id = UUID()
+        second.sourceStart = clip.sourceStart + sourceOffset
+        second.length = clip.length - sourceOffset
+        second.at = bar
         clips[i] = first
         clips.insert(second, at: i + 1)
         return true
@@ -74,7 +107,10 @@ public struct MixLane: Codable, Equatable, Sendable {
 
     /// Moves a clip's start or end to a bar. The start never goes before the stem's own start (the clip
     /// shifts by what is there), and a clip never gets shorter than a bar.
-    public mutating func trim(clipID: UUID, startBar: Double?, endBar: Double?, barLength: Double, rate: Double) {
+    /// `sourceDuration`, the audio file's length in seconds when known, keeps the end within the audio: a
+    /// clip that asks for more than the file has would play silence and draw past its waveform.
+    public mutating func trim(clipID: UUID, startBar: Double?, endBar: Double?, barLength: Double, rate: Double,
+                              sourceDuration: Double? = nil) {
         guard let i = clips.firstIndex(where: { $0.id == clipID }) else { return }
         var c = clips[i]
         let endBarNow = c.at + c.length / rate / barLength
@@ -89,6 +125,7 @@ public struct MixLane: Codable, Equatable, Sendable {
         if let endBar {
             let newEnd = max(c.at + 1, endBar)
             c.length = (newEnd - c.at) * barLength * rate
+            if let sourceDuration { c.length = min(c.length, max(0, sourceDuration - c.sourceStart)) }
         }
         clips[i] = c
         sortClips()
@@ -99,35 +136,60 @@ public struct MixLane: Codable, Equatable, Sendable {
     }
 }
 
-/// A stretch of one stem placed on the mix's timeline.
+/// A stretch of a song, or of one of its stems or key copies, placed on the mix's timeline.
 public struct MixClip: Codable, Equatable, Identifiable, Sendable {
     public var id: UUID
+    /// The folder the song is in. nil for clips saved by a folder's own mixer, where it was that folder.
+    public var jobID: UUID?
     public var trackID: UUID
-    public var derivedID: UUID
-    /// Seconds into the stem the clip starts, and how many seconds of stem it plays.
+    /// The stem or key copy the clip plays; nil plays the song itself.
+    public var derivedID: UUID?
+    /// Seconds into the audio the clip starts, and how many seconds of it it plays.
     public var sourceStart: Double
     public var length: Double
     /// The timeline bar the clip starts on.
     public var at: Double
+    /// A muted clip stays on the timeline silent, the way Separate Stems leaves the song it split.
+    public var muted = false
 
-    public init(trackID: UUID, derivedID: UUID, sourceStart: Double, length: Double, at: Double) {
+    public init(jobID: UUID? = nil, trackID: UUID, derivedID: UUID?, sourceStart: Double, length: Double, at: Double) {
         self.id = UUID()
+        self.jobID = jobID
         self.trackID = trackID
         self.derivedID = derivedID
         self.sourceStart = sourceStart
         self.length = length
         self.at = at
     }
+
+    enum CodingKeys: String, CodingKey { case id, jobID, trackID, derivedID, sourceStart, length, at, muted }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        jobID = try c.decodeIfPresent(UUID.self, forKey: .jobID)
+        trackID = try c.decode(UUID.self, forKey: .trackID)
+        derivedID = try c.decodeIfPresent(UUID.self, forKey: .derivedID)
+        sourceStart = try c.decode(Double.self, forKey: .sourceStart)
+        length = try c.decode(Double.self, forKey: .length)
+        at = try c.decode(Double.self, forKey: .at)
+        muted = try c.decodeIfPresent(Bool.self, forKey: .muted) ?? false
+    }
 }
 
-/// A mix a folder remembers: which stems play together, which song sets the tempo and key.
+/// A mix: lanes of clips from any folder, played together at one tempo and in one key.
 public struct Mix: Codable, Equatable, Identifiable, Sendable {
     public var id: UUID
     public var name: String
+    /// The song a folder's own mixer took its tempo and key from. Library mixes have `bpm` and `key` instead.
     public var masterTrackID: UUID?
-    /// Always the four kinds, in `StemKind.allCases` order.
     public var lanes: [MixLane]
+    /// The tempo every clip is stretched to, and the Camelot key every clip is shifted to. A clip whose
+    /// tempo or key is not known plays as it is, and so does every clip while these are nil.
+    public var bpm: Int?
+    public var key: String?
 
+    /// A folder mixer's mix: the four stem lanes, timed by a master song.
     public init(name: String, masterTrackID: UUID?) {
         self.id = UUID()
         self.name = name
@@ -135,6 +197,62 @@ public struct Mix: Codable, Equatable, Identifiable, Sendable {
         self.lanes = StemKind.allCases.map(MixLane.init)
     }
 
+    /// A library mix: no lanes until something is dropped in.
+    public init(name: String, bpm: Int? = nil, key: String? = nil) {
+        self.id = UUID()
+        self.name = name
+        self.lanes = []
+        self.bpm = bpm
+        self.key = key
+    }
+
+    /// Seconds in one bar of four beats at the mix's tempo (128 when it has none), half- and
+    /// double-tempo readings folded into the usual range first.
+    public var barLength: Double {
+        4 * 60 / BeatGrid.fold(Double(bpm.flatMap { $0 > 0 ? $0 : nil } ?? 128))
+    }
+
+    /// Splits a whole-song clip into stems: each stem goes on a new lane right under the song's lane,
+    /// at the same place and covering the same stretch, and the song's clip is muted so nothing plays
+    /// twice. Returns the new clips; none when the clip is not there or is already a stem.
+    @discardableResult
+    public mutating func separate(clipID: UUID, into stems: [(kind: StemKind, derivedID: UUID)]) -> [MixClip] {
+        guard let li = lanes.firstIndex(where: { $0.clips.contains { $0.id == clipID } }),
+              let ci = lanes[li].clips.firstIndex(where: { $0.id == clipID }),
+              lanes[li].clips[ci].derivedID == nil, !stems.isEmpty else { return [] }
+        let song = lanes[li].clips[ci]
+        lanes[li].clips[ci].muted = true
+        var added: [MixClip] = []
+        for (offset, stem) in stems.enumerated() {
+            var clip = song
+            clip.id = UUID()
+            clip.derivedID = stem.derivedID
+            clip.muted = false
+            var lane = MixLane(name: stem.kind.displayName, kind: stem.kind)
+            lane.clips = [clip]
+            lanes.insert(lane, at: li + 1 + offset)
+            added.append(clip)
+        }
+        return added
+    }
+
+    /// A folder mixer's mix, made into a library mix: the master's tempo and key become the mix's own,
+    /// empty lanes are dropped and every clip remembers the folder it came from. Run it after the
+    /// oldest lanes have been given clips.
+    public func movedToLibrary(from jobID: UUID, masterBPM: Int?, masterKey: String?) -> Mix {
+        var mix = self
+        mix.bpm = masterBPM
+        mix.key = masterKey
+        mix.masterTrackID = nil
+        mix.lanes = lanes.filter { !$0.clips.isEmpty }.map { lane in
+            var lane = lane
+            for i in lane.clips.indices where lane.clips[i].jobID == nil { lane.clips[i].jobID = jobID }
+            return lane
+        }
+        return mix
+    }
+
+    /// The lane of a stem kind, in a folder mixer's mix.
     public func lane(_ kind: StemKind) -> MixLane {
         lanes.first { $0.kind == kind } ?? MixLane(kind: kind)
     }

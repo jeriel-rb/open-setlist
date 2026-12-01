@@ -1,0 +1,157 @@
+import XCTest
+@testable import SetlistCore
+
+/// The app-wide mixer: free lanes, clips from any folder (whole songs or stems), a tempo and key of its own.
+final class LibraryMixTests: XCTestCase {
+    private func decode<T: Decodable>(_ type: T.Type, _ json: String) throws -> T {
+        try JSONDecoder().decode(T.self, from: Data(json.utf8))
+    }
+
+    func testALaneSavedByTheFourLaneMixerStillLoads() throws {
+        let lane = try decode(MixLane.self, #"{"kind":"vocals","gain":0.5,"muted":true,"nudgeBars":1,"nudgeMilliseconds":-20,"clips":[]}"#)
+        XCTAssertEqual(lane.kind, .vocals)
+        XCTAssertEqual(lane.name, "Vocals")
+        XCTAssertEqual(lane.gain, 0.5)
+        XCTAssertTrue(lane.muted)
+        XCTAssertEqual(lane.nudgeBars, 1)
+        // The oldest lanes had no clips at all, only the stem they played.
+        let oldest = try decode(MixLane.self, #"{"kind":"bass","trackID":"6C1A2B3C-0000-4000-8000-000000000001","derivedID":"6C1A2B3C-0000-4000-8000-000000000002","gain":1,"muted":false,"nudgeBars":0,"nudgeMilliseconds":0}"#)
+        XCTAssertEqual(oldest.clips, [])
+        XCTAssertNotNil(oldest.derivedID)
+    }
+
+    func testAClipSavedByTheFourLaneMixerStillLoads() throws {
+        let clip = try decode(MixClip.self, #"{"id":"6C1A2B3C-0000-4000-8000-000000000003","trackID":"6C1A2B3C-0000-4000-8000-000000000001","derivedID":"6C1A2B3C-0000-4000-8000-000000000002","sourceStart":1,"length":2,"at":3}"#)
+        XCTAssertNil(clip.jobID)
+        XCTAssertFalse(clip.muted)
+        XCTAssertEqual(clip.derivedID?.uuidString, "6C1A2B3C-0000-4000-8000-000000000002")
+    }
+
+    func testFreeLanesAndWholeSongClipsRoundTrip() throws {
+        var mix = Mix(name: "Set", bpm: 126, key: "8A")
+        XCTAssertEqual(mix.lanes, [])
+        var lane = MixLane(name: "Intro")
+        var clip = MixClip(jobID: UUID(), trackID: UUID(), derivedID: nil, sourceStart: 0.2, length: 180, at: 0)
+        clip.muted = true
+        lane.clips = [clip]
+        mix.lanes = [lane]
+        let back = try JSONDecoder().decode(Mix.self, from: JSONEncoder().encode(mix))
+        XCTAssertEqual(back, mix)
+        XCTAssertNil(back.lanes[0].kind)
+        XCTAssertNil(back.lanes[0].clips[0].derivedID)
+    }
+
+    func testBarLengthFollowsTheMixTempo() {
+        XCTAssertEqual(Mix(name: "m", bpm: 120).barLength, 2, accuracy: 1e-9)
+        // Half-tempo readings count as the tempo a DJ would hear.
+        XCTAssertEqual(Mix(name: "m", bpm: 60).barLength, 2, accuracy: 1e-9)
+        // No tempo yet: 128.
+        XCTAssertEqual(Mix(name: "m").barLength, 4 * 60 / 128, accuracy: 1e-9)
+    }
+
+    func testSplittingAClipKeepsWhereItComesFrom() {
+        let job = UUID()
+        var lane = MixLane(name: "x")
+        var clip = MixClip(jobID: job, trackID: UUID(), derivedID: nil, sourceStart: 0, length: 40, at: 0)
+        clip.muted = true
+        lane.clips = [clip]
+        XCTAssertTrue(lane.split(clipID: clip.id, atBar: 4, barLength: 2, rate: 1))
+        XCTAssertEqual(lane.clips[1].jobID, job)
+        XCTAssertNil(lane.clips[1].derivedID)
+        XCTAssertTrue(lane.clips[1].muted)
+        XCTAssertNotEqual(lane.clips[0].id, lane.clips[1].id)
+    }
+
+    func testSeparatingASongPutsItsStemsOnNewLanesAndMutesTheSong() {
+        let job = UUID(), track = UUID(), vocals = UUID(), drums = UUID()
+        var mix = Mix(name: "m", bpm: 128)
+        var songLane = MixLane(name: "Song")
+        let song = MixClip(jobID: job, trackID: track, derivedID: nil, sourceStart: 0.4, length: 120, at: 8)
+        songLane.clips = [song]
+        mix.lanes = [songLane, MixLane(name: "After")]
+
+        let added = mix.separate(clipID: song.id, into: [(.vocals, vocals), (.drums, drums)])
+        XCTAssertEqual(added.count, 2)
+        XCTAssertEqual(mix.lanes.map(\.name), ["Song", "Vocals", "Drums", "After"])
+        XCTAssertEqual(mix.lanes[1].kind, .vocals)
+        let stem = mix.lanes[1].clips[0]
+        XCTAssertEqual(stem.jobID, job)
+        XCTAssertEqual(stem.trackID, track)
+        XCTAssertEqual(stem.derivedID, vocals)
+        XCTAssertEqual(stem.sourceStart, 0.4)
+        XCTAssertEqual(stem.length, 120)
+        XCTAssertEqual(stem.at, 8)
+        XCTAssertFalse(stem.muted)
+        XCTAssertEqual(mix.lanes[2].clips[0].derivedID, drums)
+        XCTAssertTrue(mix.lanes[0].clips[0].muted)
+        // A stem clip, or a clip that is not there, cannot be separated.
+        XCTAssertEqual(mix.separate(clipID: stem.id, into: [(.bass, UUID())]), [])
+        XCTAssertEqual(mix.separate(clipID: UUID(), into: [(.bass, UUID())]), [])
+    }
+
+    func testAFolderMixMovesToTheLibrary() {
+        let folder = UUID()
+        var mix = Mix(name: "Mix of A", masterTrackID: UUID())
+        var vocals = mix.lane(.vocals)
+        vocals.clips = [MixClip(trackID: UUID(), derivedID: UUID(), sourceStart: 0, length: 10, at: 2)]
+        mix.setLane(vocals)
+        let moved = mix.movedToLibrary(from: folder, masterBPM: 124, masterKey: "5A")
+        XCTAssertEqual(moved.bpm, 124)
+        XCTAssertEqual(moved.key, "5A")
+        XCTAssertNil(moved.masterTrackID)
+        // Empty lanes go; the one in use stays, its clips now saying which folder they come from.
+        XCTAssertEqual(moved.lanes.map(\.name), ["Vocals"])
+        XCTAssertEqual(moved.lanes[0].clips[0].jobID, folder)
+        XCTAssertEqual(moved.id, mix.id)
+    }
+
+    func testTheLibraryKeepsItsMixesInOneFileThatMovesWithIt() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("mixes-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = JobStore(root: root)
+        XCTAssertEqual(store.loadMixes(), [])
+        let mixes = [Mix(name: "One", bpm: 128, key: "8A"), Mix(name: "Two")]
+        try store.saveMixes(mixes)
+        XCTAssertEqual(store.loadMixes(), mixes)
+        // Not a job folder: loading the jobs does not trip over it.
+        XCTAssertEqual(try store.loadAll(), [])
+        let newRoot = root.appendingPathComponent("moved")
+        _ = try store.moveJobFolders(to: newRoot)
+        XCTAssertEqual(JobStore(root: newRoot).loadMixes(), mixes)
+    }
+
+    func testMovingIntoALibraryWithMixesKeepsBoth() throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("mixes-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: base) }
+        let old = JobStore(root: base.appendingPathComponent("old")), new = JobStore(root: base.appendingPathComponent("new"))
+        let shared = Mix(name: "Both", bpm: 120)
+        let ours = [Mix(name: "Ours"), shared], theirs = [Mix(name: "Theirs"), shared]
+        try old.saveMixes(ours)
+        try new.saveMixes(theirs)
+        _ = try old.moveJobFolders(to: new.root)
+        // The new place's mixes stay as they are; ours are added after them; one with the same id is not doubled.
+        XCTAssertEqual(new.loadMixes(), theirs + [ours[0]])
+        XCTAssertEqual(old.loadMixes(), [])
+    }
+
+    func testAnUnreadableMixesFileIsKeptAside() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("mixes-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = JobStore(root: root)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let garbage = Data("{ not json".utf8)
+        try garbage.write(to: root.appendingPathComponent(JobStore.mixesFileName))
+        XCTAssertEqual(store.loadMixes(), [])
+        // The next save would write over it; instead it waits beside the library for a fix.
+        try store.saveMixes([Mix(name: "New")])
+        let aside = try FileManager.default.contentsOfDirectory(atPath: root.path).filter { $0.hasPrefix(".mixes-unreadable") }
+        XCTAssertEqual(aside.count, 1)
+        XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent(aside[0])), garbage)
+    }
+
+    func testMixesFolderKind() throws {
+        XCTAssertEqual(Job.icon(for: .mixes), "slider.horizontal.3")
+        let job = Job(name: "Mixes", kind: .mixes, tracks: [])
+        XCTAssertEqual(try JSONDecoder().decode(Job.self, from: JSONEncoder().encode(job)).kind, .mixes)
+    }
+}
