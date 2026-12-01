@@ -25,7 +25,7 @@ struct TimeRuler: View {
                 context.stroke(tick, with: .color(.white.opacity(isMajor ? 0.45 : 0.2)), lineWidth: 1)
                 if isMajor {
                     let minute = abs(t / 60 - (t / 60).rounded()) < 1e-6
-                    let label = Text(Self.label(t))
+                    let label = Text(Self.label(t, tenths: steps.major < 1))
                         .font(.system(size: 11, weight: minute ? .semibold : .regular))
                         .foregroundStyle(.white.opacity(0.75))
                     context.draw(label, at: CGPoint(x: x + 3, y: 9), anchor: .leading)
@@ -53,9 +53,13 @@ struct TimeRuler: View {
         .help("Click or drag to move the playhead.")
     }
 
-    /// "0:15", "1:00", "12:30".
-    static func label(_ seconds: Double) -> String {
-        let s = Int(seconds.rounded())
-        return String(format: "%d:%02d", s / 60, s % 60)
+    /// "0:15", "1:00", "12:30"; with tenths when zoomed far in, "0:01.5".
+    static func label(_ seconds: Double, tenths: Bool = false) -> String {
+        guard tenths else {
+            let s = Int(seconds.rounded())
+            return String(format: "%d:%02d", s / 60, s % 60)
+        }
+        let t = Int((seconds * 10).rounded())
+        return String(format: "%d:%02d.%d", t / 600, t / 10 % 60, t % 10)
     }
 }

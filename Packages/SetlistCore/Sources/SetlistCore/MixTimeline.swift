@@ -29,11 +29,12 @@ public struct MixTimeline: Equatable, Sendable {
         max(0.1, visibleWidth - 40) / max(duration, 30)
     }
 
-    /// How far the zoom goes: out to a quarter of the fit, in to 200 points a second, or less on a long
-    /// mix so the timeline stays under 20,000 points wide (and drawable).
+    /// How far the zoom goes: out to a quarter of the fit, in to 1600 points a second (well under a
+    /// millisecond a point), close enough to put a clip's edge exactly on a downbeat. Only the visible part
+    /// of the timeline is drawn, so a long mix can go as far in as a short one.
     public static func zoomRange(duration: Double, visibleWidth: Double) -> ClosedRange<Double> {
         let fit = fit(duration: duration, visibleWidth: visibleWidth)
-        let closest = max(fit, min(200, 20_000 / max(duration, 1)))
+        let closest = max(fit, 1600)
         return (fit / 4)...closest
     }
 
@@ -57,14 +58,14 @@ public struct MixTimeline: Equatable, Sendable {
     /// The ruler's labels, a round number of seconds at least `minSpacing` points apart, and the ticks
     /// between them, five to a label.
     public func rulerSteps(minSpacing: Double = 70) -> (major: Double, minor: Double) {
-        let major = [1.0, 2, 5, 10, 15, 30, 60, 120, 300, 600].first { $0 * pointsPerSecond >= minSpacing } ?? 1200
+        let major = [0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600].first { $0 * pointsPerSecond >= minSpacing } ?? 1200
         return (major, major / 5)
     }
 
     /// The bar lines' step, in bars: beats when zoomed far in, then every bar, every 4, 16 or 64 as bars
     /// get narrower, so lines stay at least 16 points apart.
     public func gridStep() -> Double {
-        [0.25, 1, 4, 16, 64].first { $0 * pointsPerBar >= 16 } ?? 256
+        [0.0625, 0.25, 1, 4, 16, 64].first { $0 * pointsPerBar >= 16 } ?? 256
     }
 
     // MARK: Snapping

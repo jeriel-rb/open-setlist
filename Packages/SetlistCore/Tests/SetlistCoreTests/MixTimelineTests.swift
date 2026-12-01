@@ -19,10 +19,11 @@ final class MixTimelineTests: XCTestCase {
         // A tiny mix is fitted as if it were 30 s, so a single short clip is not blown up.
         XCTAssertEqual(MixTimeline.fit(duration: 5, visibleWidth: 640), 20, accuracy: 1e-9)
         let range = MixTimeline.zoomRange(duration: 60, visibleWidth: 640)
-        XCTAssertEqual(range.upperBound, 200)
+        // In to 1600 points a second: under a millisecond a point, enough to put an edge on a downbeat.
+        XCTAssertEqual(range.upperBound, 1600)
         XCTAssertEqual(range.lowerBound, 2.5, accuracy: 1e-9)   // a quarter of the fit
-        // A long mix cannot zoom in so far that the timeline gets wider than 20,000 points.
-        XCTAssertEqual(MixTimeline.zoomRange(duration: 400, visibleWidth: 640).upperBound, 50)
+        // However long the mix: only the visible part is drawn.
+        XCTAssertEqual(MixTimeline.zoomRange(duration: 4000, visibleWidth: 640).upperBound, 1600)
     }
 
     func testZoomingKeepsTheMomentUnderThePointer() {
@@ -53,6 +54,9 @@ final class MixTimelineTests: XCTestCase {
         XCTAssertEqual(MixTimeline(pointsPerSecond: 5, barLength: 2).rulerSteps().major, 15)
         XCTAssertEqual(MixTimeline(pointsPerSecond: 1, barLength: 2).rulerSteps().major, 120)
         XCTAssertEqual(MixTimeline(pointsPerSecond: 10, barLength: 2).rulerSteps().minor, 2)
+        // Far in, tenths of a second.
+        XCTAssertEqual(MixTimeline(pointsPerSecond: 1000, barLength: 2).rulerSteps().major, 0.1)
+        XCTAssertEqual(MixTimeline(pointsPerSecond: 200, barLength: 2).rulerSteps().major, 0.5)
     }
 
     func testBarLinesThinOutWhenBarsGetNarrow() {
@@ -61,6 +65,7 @@ final class MixTimelineTests: XCTestCase {
         XCTAssertEqual(MixTimeline(pointsPerSecond: 0.5, barLength: 2).gridStep(), 16)   // 1 pt a bar
         // Zoomed far in, beats get lines of their own.
         XCTAssertEqual(MixTimeline(pointsPerSecond: 60, barLength: 2).gridStep(), 0.25)  // 120 pt a bar
+        XCTAssertEqual(MixTimeline(pointsPerSecond: 800, barLength: 2).gridStep(), 0.0625)  // sixteenth notes
     }
 
     func testSnapping() {

@@ -15,8 +15,8 @@ enum MixerStyle {
     static let titleHeight: CGFloat = 18
     static let trackColumn: CGFloat = 230
     static let scrollBarHeight: CGFloat = 12
-    /// Waveform columns a second, fine enough for the closest zoom.
-    static let columnsPerSecond = 100
+    /// Waveform columns a second: 2.5 ms each, so a kick's attack is still sharp at the closest zoom.
+    static let columnsPerSecond = 400
 
     private static let palette: [Color] = [
         Color(red: 0.30, green: 0.82, blue: 0.86),  // teal
