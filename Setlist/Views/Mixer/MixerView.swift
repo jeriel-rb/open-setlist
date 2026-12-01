@@ -39,6 +39,8 @@ struct MixerView: View {
     @State var visibleWidth: CGFloat = 700
     /// The track being dragged up or down, and how far.
     @State var reorder: LaneDrag?
+    /// Where the playhead was when a drag of its line began.
+    @State var playheadDragStart: Double?
     /// Whose shortcuts the mixer uses: CapCut's, Ableton's, Audacity's or Logic's.
     @AppStorage("mixerKeymap") var keymapName = MixerKeymap.capcut.rawValue
     @State private var emptyTargeted = false
@@ -212,11 +214,12 @@ struct MixerView: View {
                 // The playhead, across the ruler and every track.
                 let x = timeline.x(seconds: playhead) - scroll
                 if x >= 0, x <= Double(visible) {
-                    Rectangle()
-                        .fill(Color.white)
-                        .frame(width: 1.5, height: geo.size.height - MixerStyle.scrollBarHeight)
-                        .offset(x: MixerStyle.trackColumn + CGFloat(x))
-                        .allowsHitTesting(false)
+                    PlayheadView(height: geo.size.height - MixerStyle.scrollBarHeight) { dx, ended in
+                        let start = playheadDragStart ?? playhead
+                        playheadDragStart = ended ? nil : start
+                        seek(start + Double(dx) / timeline.pointsPerSecond, ended: ended)
+                    }
+                    .offset(x: MixerStyle.trackColumn + CGFloat(x) - PlayheadView.grabWidth / 2)
                 }
             }
             .background(TimelineGestures(

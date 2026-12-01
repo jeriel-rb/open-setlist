@@ -7,8 +7,11 @@ struct MixerSnap {
     var isOn = true
     var unit = MixTimeline.SnapUnit.bar
 
+    /// On unless ⌥ is held.
+    var isActive: Bool { isOn && !NSEvent.modifierFlags.contains(.option) }
+
     func bar(_ bar: Double) -> Double {
-        MixTimeline.snapped(bar: bar, to: unit, enabled: isOn && !NSEvent.modifierFlags.contains(.option))
+        MixTimeline.snapped(bar: bar, to: unit, enabled: isActive)
     }
 }
 

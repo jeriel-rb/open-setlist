@@ -1,6 +1,40 @@
 import SetlistCore
 import SwiftUI
 
+/// The playhead: a marker on the ruler, as Audacity's, and a line down every track. The whole length can be
+/// grabbed and dragged, a few points either side of the line.
+struct PlayheadView: View {
+    let height: CGFloat
+    /// The drag's horizontal distance, and whether it is over.
+    let onDrag: (CGFloat, Bool) -> Void
+    static let grabWidth: CGFloat = 13
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            Rectangle().fill(Color.white).frame(width: 1.5, height: height)
+            // The marker: a small shield pointing down at the line.
+            Path { p in
+                p.addRoundedRect(in: CGRect(x: 0, y: 0, width: 11, height: 8), cornerSize: CGSize(width: 2, height: 2))
+                p.move(to: CGPoint(x: 0, y: 7))
+                p.addLine(to: CGPoint(x: 5.5, y: 14))
+                p.addLine(to: CGPoint(x: 11, y: 7))
+                p.closeSubpath()
+            }
+            .fill(Color.white)
+            .frame(width: 11, height: 14)
+            .offset(y: MixerStyle.rulerHeight - 15)
+        }
+        .frame(width: Self.grabWidth, height: height)
+        .contentShape(Rectangle())
+        // In window coordinates: the playhead moves with the drag.
+        .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
+            .onChanged { onDrag($0.translation.width, false) }
+            .onEnded { onDrag($0.translation.width, true) })
+        .onHover { inside in if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() } }
+        .help("Drag to move the playhead.")
+    }
+}
+
 /// The time ruler over the lanes, for the visible part of the timeline: minutes and seconds, ticks, and the
 /// playhead's handle. A click or drag anywhere on it moves the playhead.
 struct TimeRuler: View {
@@ -31,16 +65,6 @@ struct TimeRuler: View {
                     context.draw(label, at: CGPoint(x: x + 3, y: 9), anchor: .leading)
                 }
                 t += steps.minor
-            }
-        }
-        .overlay(alignment: .topLeading) {
-            let x = timeline.x(seconds: playhead) - scrollX
-            if x >= -6, x <= Double(width) + 6 {
-                Image(systemName: "arrowtriangle.down.fill")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.white)
-                    .offset(x: CGFloat(x) - 5.5, y: MixerStyle.rulerHeight - 13)
-                    .allowsHitTesting(false)
             }
         }
         .frame(width: width, height: MixerStyle.rulerHeight)
