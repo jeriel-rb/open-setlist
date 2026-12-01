@@ -3,14 +3,14 @@ import Foundation
 import Observation
 import SetlistCore
 
-/// Plays a mix: every clip is a piece of a stem, stretched to the master's tempo, shifted to its key and
-/// placed on the master's bar grid. The same graph renders the export.
+/// Plays a mix: every clip is a piece of a song or stem, stretched to the mix's tempo, shifted to its key
+/// and placed on its bar grid. The same graph renders the export.
 @MainActor
 @Observable
 final class MixEngine {
     /// One clip, ready to schedule.
-    struct ClipSetup: Equatable {
-        let kind: StemKind
+    struct ClipSetup: Equatable, Sendable {
+        let laneID: UUID
         let clip: MixClip
         let file: URL
         let rate: Double
@@ -18,8 +18,12 @@ final class MixEngine {
         /// The lane's volume and mute.
         let gain: Double
         let muted: Bool
-        /// The lane's fine nudge, in timeline seconds.
+        /// The clip's own mute (a song split into stems stays on its lane silent).
+        let clipMuted: Bool
+        /// The lane's nudge, in timeline seconds.
         let offset: Double
+
+        var volume: Float { muted || clipMuted ? 0 : Float(gain) }
     }
 
     /// Everything the engine needs to place clips in time.
@@ -59,7 +63,7 @@ final class MixEngine {
             let pitch = AVAudioUnitTimePitch()
             pitch.rate = Float(setup.rate)
             pitch.pitch = Float(setup.semitones * 100)
-            player.volume = setup.muted ? 0 : Float(setup.gain)
+            player.volume = setup.volume
             engine.attach(player)
             engine.attach(pitch)
             engine.connect(player, to: pitch, format: file.processingFormat)
@@ -68,9 +72,11 @@ final class MixEngine {
         }
     }
 
-    /// Changes a lane's volume or mute without restarting.
-    func setGain(_ gain: Double, muted: Bool, for kind: StemKind) {
-        for clip in clips where clip.setup.kind == kind { clip.player.volume = muted ? 0 : Float(gain) }
+    /// Changes a lane's volume or mute without restarting. Clips muted on their own stay silent.
+    func setGain(_ gain: Double, muted: Bool, forLane laneID: UUID) {
+        for clip in clips where clip.setup.laneID == laneID {
+            clip.player.volume = muted || clip.setup.clipMuted ? 0 : Float(gain)
+        }
     }
 
     // MARK: Transport
@@ -144,7 +150,7 @@ final class MixEngine {
             let pitch = AVAudioUnitTimePitch()
             pitch.rate = Float(setup.rate)
             pitch.pitch = Float(setup.semitones * 100)
-            player.volume = setup.muted ? 0 : Float(setup.gain)
+            player.volume = setup.volume
             engine.attach(player)
             engine.attach(pitch)
             engine.connect(player, to: pitch, format: file.processingFormat)

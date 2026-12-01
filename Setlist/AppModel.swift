@@ -13,6 +13,7 @@ enum SidebarItem: Hashable {
     case text
     case link
     case youtubeSet
+    case mixer
     case job(UUID)
 }
 
@@ -49,19 +50,19 @@ final class AppModel {
     var isWorking = false
     var errorMessage: String?
 
+    /// The folder new songs go into, from whichever of Text, Link and YouTube Set starts the download;
+    /// nil makes a new folder. One for all three, so switching between them keeps it.
+    var addTarget: UUID?
+
     // MARK: Text draft
     var draftText = ""
     var draftName = ""
     var draftTracks: [Track] = []
-    /// The job the songs are added to; nil makes a new folder.
-    var draftTarget: UUID?
 
     // MARK: Link draft
     var linkText = ""
     var linkName = ""
     var linkTracks: [Track] = []
-    /// The job the songs are added to; nil makes a new folder.
-    var linkTarget: UUID?
     var linkFailures: [String] = []
     /// The name of the playlist that was pasted, used for the folder unless another name is typed.
     var linkPlaylistName: String?
@@ -188,20 +189,22 @@ final class AppModel {
             // "stems-go" skips the sheet and starts the work, with the Fast model.
             if which == "stems-go" { stemQuality = .fast; extractStems(StemKind.allCases, from: [track], in: job) }
             if which == "key-go" { changeKey(of: track, in: job, to: "8A") }
-            // "mix-go" fills the mixer's lanes with the first stems found and exports the mix.
+            // "mix-go" fills a new mix with the first stems found, one lane each, and exports it.
             if which == "mix-go" {
-                var mix = self.mix(for: job)
-                // Vocals from the last song that has them, everything else from the first: a cross-song mix.
-                if mix.masterTrackID == nil { mix.masterTrackID = track.id }
+                var mix = newMix()
+                mix.bpm = track.bpm
+                mix.key = track.key
                 for kind in StemKind.allCases {
+                    // Vocals from the last song that has them, everything else from the first: a cross-song mix.
                     for t in kind == .vocals ? job.tracks.reversed() : job.tracks {
-                        if let d = t.derived?.first(where: { $0.kind == .stem(kind) && $0.status == .done }), let clip = wholeClip(track: t, derived: d, in: job) {
-                            var lane = mix.lane(kind); lane.clips = [clip]; mix.setLane(lane); break
+                        if let d = t.derived?.first(where: { $0.kind == .stem(kind) && $0.status == .done }),
+                           let clip = wholeClip(MixItem(jobID: job.id, trackID: t.id, derivedID: d.id), at: 0) {
+                            var lane = MixLane(name: kind.displayName, kind: kind); lane.clips = [clip]; mix.lanes.append(lane); break
                         }
                     }
                 }
-                saveMix(mix, in: job.id)
-                Task { do { try await exportMix(mix, named: "Debug mix", in: job) } catch { print("MIX EXPORT FAILED:", error) } }
+                saveMix(mix)
+                Task { do { try await exportMix(mix, named: "Debug mix") } catch { print("MIX EXPORT FAILED:", error) } }
             }
         }
         #endif
@@ -322,11 +325,11 @@ final class AppModel {
     func startPasteListJob() {
         let tracks = readyTracks(draftTracks, in: .text)
         guard !tracks.isEmpty else { return }
-        guard start(tracks, in: draftTarget, orNew: Job(name: jobName(draftName, fallback: "Text"), kind: .pasteList, tracks: tracks)) else { return }
+        guard start(tracks, in: addTarget, orNew: Job(name: jobName(draftName, fallback: "Text"), kind: .pasteList, tracks: tracks)) else { return }
         draftText = ""
         draftTracks = []
         draftName = ""
-        draftTarget = nil
+        addTarget = nil
     }
 
     // MARK: Link
@@ -452,7 +455,7 @@ final class AppModel {
     func startLinkJob() {
         let tracks = readyTracks(linkTracks, in: .text)
         guard !tracks.isEmpty else { return }
-        guard start(tracks, in: linkTarget, orNew: Job(name: linkPlaylistName.flatMap { linkName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? $0 : nil } ?? jobName(linkName, fallback: "Links"), kind: .link, tracks: tracks)) else { return }
+        guard start(tracks, in: addTarget, orNew: Job(name: linkPlaylistName.flatMap { linkName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? $0 : nil } ?? jobName(linkName, fallback: "Links"), kind: .link, tracks: tracks)) else { return }
         linkLookupTask?.cancel()
         linkLookupGeneration += 1
         isResolvingLinks = false
@@ -461,7 +464,7 @@ final class AppModel {
         linkFailures = []
         linkName = ""
         linkPlaylistName = nil
-        linkTarget = nil
+        addTarget = nil
     }
 
     // MARK: YouTube Set
@@ -553,8 +556,17 @@ final class AppModel {
     func startYouTubeSetJob() {
         let tracks = readyTracks(setTracks, in: .text)
         guard setDownloadableCount > 0 else { return }
-        let job = Job(name: jobName(setName, fallback: "Set"), kind: .youtubeSet, sourceURL: setSourceURL, tracks: tracks)
-        guard run(job) != nil else { return }
+        let newJob = Job(name: jobName(setName, fallback: "Set"), kind: .youtubeSet, sourceURL: setSourceURL, tracks: tracks)
+        // A posted tracklist is a list of songs like any other, so it can go into a folder you have.
+        // The songs keep their names; their times in the mix only mean something in a folder of their own.
+        // "Not found" rows are left out there (a new mix folder lists them, skipped, in their place).
+        if let target = addTargetJob {
+            let songs = tracks.filter { $0.confidence != .low }.map { var t = $0; t.start = nil; return t }
+            guard add(songs, to: target) else { return }
+            addTarget = nil
+        } else {
+            guard run(newJob) != nil else { return }
+        }
         setURL = ""
         setName = ""
         setTracks = []
@@ -616,7 +628,16 @@ final class AppModel {
     }
 
     /// Jobs that more songs can be added to. A mix is left out: its songs are tied to places in the mix.
-    var addableJobs: [Job] { jobs.filter { $0.kind != .youtubeSet } }
+    /// So is the mixer's own folder of exports.
+    var addableJobs: [Job] { jobs.filter { $0.kind != .youtubeSet && $0.kind != .mixes } }
+
+    /// The folder songs are being added to, while it is still there and takes songs.
+    var addTargetJob: Job? {
+        addTarget.flatMap { id in addableJobs.first { $0.id == id } }
+    }
+
+    /// True while Text, Link or YouTube Set is on screen: the screens that start downloads.
+    var isOnNewScreen: Bool { [.text, .link, .youtubeSet].contains(selection) }
 
     /// Downloads `tracks` into the job picked as `target`, or as `newJob` when none is picked (or it is gone).
     private func start(_ tracks: [Track], in target: UUID?, orNew newJob: Job) -> Bool {
@@ -651,9 +672,9 @@ final class AppModel {
         return true
     }
 
-    /// Opens the Link screen set up to add to `job`.
+    /// Opens the Link screen set up to add to `job`. Text and YouTube Set add to it too until it is cancelled.
     func addSongs(to job: Job) {
-        linkTarget = job.id
+        addTarget = job.id
         selection = .link
     }
 
@@ -668,7 +689,7 @@ final class AppModel {
         jobs[j].tracks[t] = track
     }
 
-    private func replace(_ job: Job) {
+    func replace(_ job: Job) {
         if let j = jobs.firstIndex(where: { $0.id == job.id }) {
             jobs[j] = job
         } else {
@@ -769,17 +790,6 @@ final class AppModel {
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 
-    /// Takes stems or key copies out of their songs and moves their files to the Trash.
-    func deleteDerived(_ ids: Set<UUID>, in job: Job) {
-        guard let i = jobs.firstIndex(where: { $0.id == job.id }), canEditTracks(of: jobs[i]) else { return }
-        var updated = jobs[i]
-        for id in ids {
-            do { try store.deleteDerived(id, from: &updated) } catch { errorMessage = error.localizedDescription }
-        }
-        jobs[i] = updated
-        syncRekordbox()
-    }
-
     /// Fetches the model files `quality` still needs, one after another, reporting through `modelDownload`.
     func downloadModels(for quality: StemQuality) async throws {
         let models = stemModels
@@ -828,11 +838,20 @@ final class AppModel {
     /// Drops the waiting work for a job; the song being worked on finishes.
     func cancelDerivedWork(in job: Job) {
         derivedQueue.removeAll { $0.jobID == job.id }
+        // A Separate Stems split waiting for stems that will now not be made stops waiting, unless the
+        // song's stems are the ones being made right now (that task still finishes and splits).
+        for trackID in pendingSeparations.keys where currentDerived?.trackID != trackID
+            && job.tracks.contains(where: { $0.id == trackID }) {
+            pendingSeparations[trackID] = nil
+        }
     }
 
     private func perform(_ task: DerivedTask) async {
         guard let job = self.job(id: task.jobID), let track = job.tracks.first(where: { $0.id == task.trackID }),
-              let file = file(of: track, in: job) else { return }
+              let file = file(of: track, in: job) else {
+            pendingSeparations[task.trackID] = nil
+            return
+        }
         let kinds: [DerivedKind]
         switch task.work {
         case let .stems(stems, _): kinds = stems.map { .stem($0) }
@@ -918,147 +937,23 @@ final class AppModel {
         }
         saveJob(jobID)
         syncRekordbox()
+        // The mixer's Separate Stems may be waiting for these.
+        if case .stems = task.work { finishPendingSeparation(of: task.trackID, in: task.jobID) }
     }
 
-    // MARK: Mixer
+    // MARK: Mixer (the rest is in AppModel+Mixer.swift)
 
-    /// The folder's mix, made on first use.
-    func mix(for job: Job) -> Mix {
-        if var mix = job.mixes?.first {
-            if let master = mix.masterTrackID, !job.tracks.contains(where: { $0.id == master }) { mix.masterTrackID = nil }
-            return migratedMix(mix, in: job)
-        }
-        let master = job.tracks.first { $0.status == .done && $0.bpm != nil && ($0.derived ?? []).contains { $0.status == .done } }
-        return Mix(name: master.map { "Mix of \($0.displayName)" } ?? "Mix", masterTrackID: master?.id)
-    }
+    /// Every mix, for the whole library. Loaded with the jobs; saved in the library's `.mixes.json`.
+    var mixes: [Mix] = []
+    /// The mix open in the mixer.
+    var openMixID: UUID?
+    /// Whether an export is running, for the mixer.
+    var isExportingMix = false
+    /// Songs whose stems are being made for the mixer's Separate Stems, with the clip to split once
+    /// they are done: track id → (mix, clip).
+    var pendingSeparations: [UUID: (mixID: UUID, clipID: UUID)] = [:]
 
-    func saveMix(_ mix: Mix, in jobID: UUID) {
-        guard let i = jobs.firstIndex(where: { $0.id == jobID }) else { return }
-        var mixes = jobs[i].mixes ?? []
-        if let m = mixes.firstIndex(where: { $0.id == mix.id }) { mixes[m] = mix } else { mixes.append(mix) }
-        jobs[i].mixes = mixes
-        try? store.save(jobs[i])
-    }
-
-    /// True when the folder has at least one stem to mix with.
-    func canMix(_ job: Job) -> Bool {
-        job.tracks.contains { ($0.derived ?? []).contains { if case .stem = $0.kind { return $0.status == .done } else { return false } } }
-    }
-
-    /// The master's grid: bar length, first beat and the mix's length.
-    func mixGrid(for mix: Mix, in job: Job) -> MixEngine.Grid {
-        let master = job.tracks.first { $0.id == mix.masterTrackID }
-        let barLength = master?.seconds(forBars: 1) ?? Track(index: 0, query: "").seconds(forBars: 1)
-        let duration = master?.duration ?? master.flatMap { file(of: $0, in: job) }.flatMap(AudioLoader.duration) ?? 0
-        return .init(barLength: barLength, masterFirstBeat: master.map(MixPlan.firstBeat) ?? 0, duration: duration)
-    }
-
-    /// A lane's rate and semitones for a stem of `track` against the master.
-    func mixMatch(for track: Track, mix: Mix, in job: Job) -> (rate: Double, semitones: Int) {
-        let master = job.tracks.first { $0.id == mix.masterTrackID }
-        return (MixPlan.rate(sourceBPM: track.bpm, masterBPM: master?.bpm), MixPlan.semitones(sourceKey: track.key, masterKey: master?.key))
-    }
-
-    /// A whole-stem clip for a stem of `track`, starting on the song's own first beat, placed at bar 0.
-    func wholeClip(track: Track, derived: DerivedFile, in job: Job) -> MixClip? {
-        guard let file = file(of: derived, in: job), let length = AudioLoader.duration(of: file) else { return nil }
-        let first = MixPlan.firstBeat(of: track)
-        return MixClip(trackID: track.id, derivedID: derived.id, sourceStart: first, length: max(0, length - first), at: 0)
-    }
-
-    /// Lanes from before clips existed get one whole-stem clip each.
-    func migratedMix(_ mix: Mix, in job: Job) -> Mix {
-        var mix = mix
-        for lane in mix.lanes where lane.clips.isEmpty && !lane.isEmpty {
-            guard let track = job.tracks.first(where: { $0.id == lane.trackID }),
-                  let derived = track.derived?.first(where: { $0.id == lane.derivedID }),
-                  let clip = wholeClip(track: track, derived: derived, in: job) else { continue }
-            var updated = lane
-            updated.clips = [clip]
-            updated.trackID = nil
-            updated.derivedID = nil
-            mix.setLane(updated)
-        }
-        return mix
-    }
-
-    /// Clips the engine can play, from the mix and the folder's files.
-    func clipSetups(for mix: Mix, in job: Job) -> [MixEngine.ClipSetup] {
-        let grid = mixGrid(for: mix, in: job)
-        var setups: [MixEngine.ClipSetup] = []
-        for lane in mix.lanes {
-            let offset = Double(lane.nudgeBars) * grid.barLength + Double(lane.nudgeMilliseconds) / 1000
-            for clip in lane.clips {
-                guard let track = job.tracks.first(where: { $0.id == clip.trackID }),
-                      let derived = track.derived?.first(where: { $0.id == clip.derivedID }), derived.status == .done,
-                      let file = file(of: derived, in: job) else { continue }
-                let match = mixMatch(for: track, mix: mix, in: job)
-                setups.append(.init(kind: lane.kind, clip: clip, file: file, rate: match.rate, semitones: match.semitones,
-                                    gain: lane.gain, muted: lane.muted, offset: offset))
-            }
-        }
-        return setups
-    }
-
-    /// Whether an export is running, for the mixer window.
-    private(set) var isExportingMix = false
-
-    /// Renders the mix to a new MP3 in the folder and lists it as a song, then analyses it like a download.
-    func exportMix(_ mix: Mix, named name: String, in job: Job) async throws {
-        let setups = clipSetups(for: mix, in: job)
-        let grid = mixGrid(for: mix, in: job)
-        guard !setups.isEmpty, grid.duration > 0, let dir = directory(of: job) else { throw KeyShifter.Error.render("the mix has no stems") }
-        isExportingMix = true
-        defer { isExportingMix = false }
-        let wav = dir.appendingPathComponent(".mix-\(UUID().uuidString).wav")
-        defer { try? FileManager.default.removeItem(at: wav) }
-        try await Task.detached(priority: .userInitiated) { try MixEngine.render(setups, grid: grid, to: wav) }.value
-        guard var current = self.job(id: job.id) else { return }
-        let index = (current.tracks.map(\.index).max() ?? 0) + 1
-        var track = Track(index: index, query: name)
-        track.status = .done
-        let format = current.fileNameFormat ?? .standard
-        var output = dir.appendingPathComponent(format.fileName(index: index, text: name)).appendingPathExtension("mp3")
-        // Never over a song that is there (a numberless name format, or an export with the same name twice).
-        var attempt = 2
-        while FileManager.default.fileExists(atPath: output.path) {
-            output = dir.appendingPathComponent(format.fileName(index: index, text: "\(name) \(attempt)")).appendingPathExtension("mp3")
-            attempt += 1
-        }
-        var tags = ["title": name]
-        if let master = current.tracks.first(where: { $0.id == mix.masterTrackID }) {
-            if let bpm = master.bpm { tags["TBPM"] = String(bpm) }
-            if let keyName = master.keyName { tags["TKEY"] = TrackAnalysis(bpm: 0, camelot: "", keyName: keyName).id3Key }
-        }
-        try await FFmpeg(runner: runner, locator: locator).encodeMP3(input: wav, output: output, tags: tags)
-        track.outputPath = output.path
-        track.duration = AudioLoader.duration(of: output)
-        current.tracks.append(track)
-        try store.save(current)
-        replace(current)
-        syncRekordbox()
-        // BPM, key and hot cues, the way a download gets them.
-        let pattern = cuePattern
-        let exported = output
-        let analysed = await Task.detached(priority: .utility) { () -> TrackAnalysis? in
-            guard var analysis = try? AudioAnalyzer().analyze(file: exported) else { return nil }
-            analysis.cues = (try? CueDetector().detect(file: exported, pattern: pattern, bpmHint: analysis.bpm)) ?? []
-            return analysis
-        }.value
-        if let analysed {
-            try? await FFmpeg(runner: runner, locator: locator).writeTags(file: output, bpm: analysed.bpm, key: analysed.id3Key)
-            updateTrack(track.id, in: job.id) { t in
-                t.bpm = analysed.bpm
-                t.key = analysed.camelot
-                t.keyName = analysed.keyName
-                t.cues = analysed.cues
-            }
-            saveJob(job.id)
-            syncRekordbox()
-        }
-    }
-
-    private func saveJob(_ id: UUID) {
+    func saveJob(_ id: UUID) {
         if let job = job(id: id) { try? store.save(job) }
     }
 
@@ -1110,7 +1005,7 @@ final class AppModel {
         }
     }
 
-    private func updateTrack(_ id: Track.ID, in jobID: UUID, _ change: (inout Track) -> Void) {
+    func updateTrack(_ id: Track.ID, in jobID: UUID, _ change: (inout Track) -> Void) {
         guard let j = jobs.firstIndex(where: { $0.id == jobID }),
               let t = jobs[j].tracks.firstIndex(where: { $0.id == id }) else { return }
         change(&jobs[j].tracks[t])
@@ -1341,6 +1236,7 @@ final class AppModel {
             jobs = loaded
             // The open job's folder may have been deleted or moved away.
             if case let .job(id) = selection, !loaded.contains(where: { $0.id == id }) { selection = .text }
+            loadMixes()
             refreshRekordboxStatus()
             syncRekordbox()
         } catch {
@@ -1389,6 +1285,14 @@ final class AppModel {
         !isBusy(job) && !job.canResumeMix
     }
 
+    /// True when entries can be added to the folder's list (stems for Separate Stems, songs put back by
+    /// Undo) without being lost: no download or mix identification is running, which would write its own
+    /// older copy of the folder back when it ends, and no cue finding, which may move the folder when it
+    /// ends. Stem and key work may be running: it changes one song at a time, in place.
+    func isSettled(_ job: Job) -> Bool {
+        !isRunning(job) && !findingCues.contains(job.id) && !job.canResumeMix
+    }
+
     /// Gives one song a new name and renames its file to match.
     func rename(_ track: Track, in job: Job, to newName: String) {
         guard let i = jobs.firstIndex(where: { $0.id == job.id }), canEditTracks(of: jobs[i]) else { return }
@@ -1403,18 +1307,105 @@ final class AppModel {
         }
     }
 
-    /// Takes songs out of a job and moves their files to the Trash.
-    func delete(_ tracks: [Track], from job: Job) {
+    /// What the last delete moved to the Trash, so Undo can put it back. Shown as a short message too.
+    struct TrashedItems: Identifiable {
+        let id = UUID()
+        let jobID: UUID
+        /// The job as it was before, for putting the entries back where they were.
+        let before: Job
+        let tracks: Set<Track.ID>
+        let derived: Set<DerivedFile.ID>
+        let files: [JobStore.TrashedFile]
+        let summary: String
+    }
+
+    /// The message about the last delete; cleared after a while or once undone.
+    var lastTrashed: TrashedItems?
+
+    /// Takes songs and stem or key copies out of a job and moves their files to the Trash. Undo (⌘Z, or
+    /// the button in the message) puts them back. Stems of a song that is itself deleted go with it.
+    func delete(songs tracks: [Track], copies: Set<DerivedFile.ID>, from job: Job, undoManager: UndoManager?) {
         guard let i = jobs.firstIndex(where: { $0.id == job.id }), canEditTracks(of: jobs[i]) else { return }
-        var updated = jobs[i]
+        let before = jobs[i]
+        var updated = before
+        var files: [JobStore.TrashedFile] = []
+        let songIDs = Set(tracks.map(\.id))
         do {
-            for track in tracks { try store.deleteTrack(track.id, from: &updated) }
+            for id in copies where !before.tracks.contains(where: { songIDs.contains($0.id) && ($0.derived ?? []).contains { $0.id == id } }) {
+                files += try store.deleteDerived(id, from: &updated)
+            }
+            for track in tracks { files += try store.deleteTrack(track.id, from: &updated) }
         } catch {
             errorMessage = error.localizedDescription
         }
         // Whatever was removed before an error is gone; show the job as it now is.
         jobs[i] = updated
         syncRekordbox()
+        let gone = (songs: before.tracks.count - updated.tracks.count,
+                    copies: before.tracks.flatMap { $0.derived ?? [] }.count - updated.tracks.flatMap { $0.derived ?? [] }.count)
+        guard gone.songs + gone.copies > 0 else { return }
+        let summary = gone.songs > 0
+            ? (gone.songs == 1 ? "1 song" : "\(gone.songs) songs") + " moved to the Trash"
+            : (gone.copies == 1 ? "1 stem" : "\(gone.copies) stems") + " moved to the Trash"
+        let item = TrashedItems(jobID: job.id, before: before, tracks: songIDs, derived: copies, files: files, summary: summary)
+        lastTrashed = item
+        undoManager?.registerUndo(withTarget: self) { model in
+            MainActor.assumeIsolated { model.restore(item) }
+        }
+        undoManager?.setActionName("Move to Trash")
+        // The message goes after a while; ⌘Z still works after that.
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(8))
+            if self?.lastTrashed?.id == item.id { self?.lastTrashed = nil }
+        }
+    }
+
+    /// Puts trashed songs and copies back: the files out of the Trash, the entries where they were.
+    /// Undo runs this once from ⌘Z or the message's button, whichever comes first; the other finds
+    /// everything back already and does nothing.
+    func restore(_ item: TrashedItems) {
+        guard let i = jobs.firstIndex(where: { $0.id == item.jobID }) else {
+            if lastTrashed?.id == item.id { lastTrashed = nil }
+            errorMessage = "The folder is no longer there, so the songs cannot be put back. They are in the Trash."
+            return
+        }
+        let present = Set(jobs[i].tracks.map(\.id)), presentCopies = Set(jobs[i].tracks.flatMap { $0.derived ?? [] }.map(\.id))
+        guard !item.tracks.isSubset(of: present) || !item.derived.isSubset(of: presentCopies) else {
+            if lastTrashed?.id == item.id { lastTrashed = nil }
+            return
+        }
+        // A download or a mix being identified would write its own older list back when it ends, and drop
+        // the songs again. Keep the message up so Undo can be pressed once it is done.
+        guard isSettled(jobs[i]), let dir = directory(of: jobs[i]) else {
+            lastTrashed = item
+            errorMessage = "“\(jobs[i].name)” is downloading or finding hot cues. Press Undo in the folder once that is done."
+            return
+        }
+        if lastTrashed?.id == item.id { lastTrashed = nil }
+        var missing: [String] = []
+        for file in item.files {
+            // Into the folder where it is now: it may have been renamed since the delete.
+            let destination = dir.appendingPathComponent(file.original.lastPathComponent)
+            guard !FileManager.default.fileExists(atPath: destination.path) else { continue }
+            do {
+                try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                try FileManager.default.moveItem(at: file.inTrash, to: destination)
+            } catch {
+                missing.append(file.original.lastPathComponent)
+            }
+        }
+        let restored = jobs[i].restoring(tracks: item.tracks, derived: item.derived, from: item.before)
+        do {
+            try store.save(restored)
+            try? store.writeTracklist(restored)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+        jobs[i] = restored
+        syncRekordbox()
+        if !missing.isEmpty {
+            errorMessage = "These files were no longer in the Trash, so they could not be put back: \(missing.joined(separator: ", "))."
+        }
     }
 
     /// Moves a finished job's folder, downloads included, to the Trash and drops it from history.

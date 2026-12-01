@@ -24,5 +24,18 @@
 	<string>14.0</string>
 	<key>NSAppleMusicUsageDescription</key>
 	<string>Setlist uses ShazamKit to identify songs in a mix.</string>
+	<key>UTExportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>Setlist song or stem</string>
+			<key>UTTypeIdentifier</key>
+			<string>com.roundbytes.setlist.mix-item</string>
+		</dict>
+	</array>
 </dict>
 </plist>

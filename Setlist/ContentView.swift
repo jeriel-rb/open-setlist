@@ -4,7 +4,6 @@ import SetlistCore
 struct ContentView: View {
     @Environment(AppModel.self) private var model
     @Environment(Player.self) private var player
-    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         @Bindable var model = model
@@ -19,6 +18,8 @@ struct ContentView: View {
                 LinkView()
             case .youtubeSet:
                 YouTubeSetView()
+            case .mixer:
+                MixerView()
             case let .job(id):
                 if let job = model.job(id: id) {
                     // One view per job, so a half-typed title never carries over to the next job you open.
@@ -32,12 +33,14 @@ struct ContentView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if player.isVisible { MiniPlayerView() }
         }
-        .frame(minWidth: 820, minHeight: 520)
+        // The mixer needs the sidebar (~220), its browser (up to 300) and the lanes' header (~710) side by
+        // side. The window's minimum is this number, not what the content needs: below it the content clips.
+        .frame(minWidth: model.selection == .mixer ? 1260 : 820, minHeight: 520)
         .onAppear {
             model.applyAppearance()
             #if DEBUG
-            // `-debugOpenMixer YES` opens the mixer for the opened folder, for pictures.
-            if UserDefaults.standard.bool(forKey: "debugOpenMixer"), case let .job(id) = model.selection { openWindow(id: "mixer", value: id) }
+            // `-debugOpenMixer YES` opens the mixer, for pictures.
+            if UserDefaults.standard.bool(forKey: "debugOpenMixer") { model.selection = .mixer }
             #endif
         }
         // Coming back from Finder: pick up folders that were renamed, moved or deleted meanwhile.

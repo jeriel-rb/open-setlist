@@ -70,19 +70,26 @@ struct JobIcon: View {
     }
 }
 
-/// Shown on the Text and Link screens while they add songs to a folder that already exists.
+/// Shown on Text, Link and YouTube Set while they add songs to a folder that already exists. One target
+/// for all three: switch between them and the songs still go to that folder.
 struct AddingToBanner: View {
     @Environment(AppModel.self) private var model
-    @Binding var target: UUID?
+    /// Why this screen cannot add to the folder, when it cannot (a mix Shazam has to listen to).
+    var unavailable: LocalizedStringKey?
 
     var body: some View {
-        if let id = target, let job = model.job(id: id) {
+        if let job = model.addTargetJob {
             HStack(spacing: 10) {
                 JobIcon(name: job.displayIcon)
-                Text("Adding songs to **\(job.name)**")
+                if let unavailable {
+                    Text(unavailable).foregroundStyle(.secondary)
+                } else {
+                    Text("Adding songs to **\(job.name)**")
+                }
                 Spacer()
-                Button("Cancel") { target = nil }
+                Button("New Folder Instead") { model.addTarget = nil }
                     .controlSize(.small)
+                    .help("Stop adding to “\(job.name)”. The next download makes a folder of its own.")
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
@@ -101,15 +108,10 @@ struct DownloadBar: View {
     var skipped = 0
     /// True when at least one track is a song name that has to be searched for, not a direct link.
     var searches = true
-    /// The existing job to add to, on screens that offer it; nil inside means a new folder.
-    var target: Binding<UUID?>?
     let action: () -> Void
 
     /// The picked job, as long as it still exists.
-    private var chosen: UUID? {
-        guard let id = target?.wrappedValue, model.addableJobs.contains(where: { $0.id == id }) else { return nil }
-        return id
-    }
+    private var chosen: UUID? { model.addTargetJob?.id }
 
     /// A job as a line of the "Save to" menu. The menu's button is as wide as its longest line and does
     /// not shrink, so a long name (a playlist's title names its folder) is cut short here.
@@ -129,8 +131,8 @@ struct DownloadBar: View {
 
     var body: some View {
         HStack {
-            if let target, !model.addableJobs.isEmpty {
-                Picker("Save to", selection: Binding(get: { chosen }, set: { target.wrappedValue = $0 })) {
+            if !model.addableJobs.isEmpty {
+                Picker("Save to", selection: Binding(get: { chosen }, set: { model.addTarget = $0 })) {
                     Text("New folder").tag(UUID?.none)
                     Divider()
                     ForEach(model.addableJobs) { job in

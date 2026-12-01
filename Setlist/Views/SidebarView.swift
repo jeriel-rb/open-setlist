@@ -8,6 +8,11 @@ struct SidebarView: View {
     @State private var renamingID: UUID?
     @State private var jobToTrash: Job?
 
+    /// The folder songs are being added to, while Text, Link or YouTube Set is on screen.
+    private var addingTarget: UUID? {
+        model.isOnNewScreen ? model.addTargetJob?.id : nil
+    }
+
     var body: some View {
         @Bindable var model = model
         List(selection: $model.selection) {
@@ -18,6 +23,9 @@ struct SidebarView: View {
                     .tag(SidebarItem.link)
                 Label { Text("YouTube Set") } icon: { JobIcon(name: "brand-youtube") }
                     .tag(SidebarItem.youtubeSet)
+                // One mixer for every folder: songs and stems from anywhere can go in it.
+                Label("Mixer", systemImage: "slider.horizontal.3")
+                    .tag(SidebarItem.mixer)
             }
             Section("History") {
                 if model.jobs.isEmpty {
@@ -26,14 +34,15 @@ struct SidebarView: View {
                         .font(.callout)
                 }
                 ForEach(model.jobs) { job in
-                    HistoryRow(job: job, isRenaming: renamingID == job.id) { newName in
+                    HistoryRow(job: job, isRenaming: renamingID == job.id,
+                               isAddTarget: addingTarget == job.id) { newName in
                         if let newName { model.requestRename(.job(job, newName)) }
                         renamingID = nil
                     }
+                    // While songs are being added somewhere, the other folders step back. They can
+                    // still be opened; the songs keep going to the marked one.
+                    .opacity(addingTarget != nil && addingTarget != job.id ? 0.45 : 1)
                     .tag(SidebarItem.job(job.id))
-                    // The folder songs are being added to stays marked while the Text or Link screen is open.
-                    .listRowBackground(model.draftTarget == job.id || model.linkTarget == job.id
-                                       ? Color.accentColor.opacity(0.14) : nil)
                     .contextMenu {
                         Button("Rename") { renamingID = job.id }
                         Menu("Icon") {
@@ -46,6 +55,9 @@ struct SidebarView: View {
                             .labelsHidden()
                         }
                         Button("Show in Finder") { model.revealInFinder(job) }
+                        if model.addableJobs.contains(where: { $0.id == job.id }), model.addTarget != job.id {
+                            Button("Add Songs Here…") { model.addSongs(to: job) }
+                        }
                         if !model.isBusy(job), job.tracks.contains(where: { $0.status == .done }) {
                             Button("Rename Files…") { model.renameFilesRequest = job }
                         }

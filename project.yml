@@ -28,6 +28,11 @@ targets:
         LSMinimumSystemVersion: "14.0"
         LSApplicationCategoryType: public.app-category.music
         NSAppleMusicUsageDescription: Setlist uses ShazamKit to identify songs in a mix.
+        # What the mixer's browser drags into a lane: a song or stem, by id.
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: com.roundbytes.setlist.mix-item
+            UTTypeDescription: Setlist song or stem
+            UTTypeConformsTo: [public.data]
         CFBundleShortVersionString: "0.1.0"
         CFBundleVersion: "1"
     settings:

@@ -7,7 +7,7 @@ struct PasteListView: View {
     var body: some View {
         @Bindable var model = model
         VStack(alignment: .leading, spacing: 12) {
-            AddingToBanner(target: $model.draftTarget)
+            AddingToBanner()
             DraftHeader(title: "Paste a tracklist",
                         detail: "One song per line. Timestamps, numbering and headers are removed for you. Links are downloaded directly.")
 
@@ -25,8 +25,7 @@ struct PasteListView: View {
             DownloadBar(namePlaceholder: AppModel.defaultName("Text"), name: $model.draftName,
                         count: model.readyTracks(model.draftTracks, in: .text).count,
                         skipped: model.skippedCount(model.draftTracks, in: .text),
-                        searches: model.draftTracks.isEmpty || model.draftTracks.contains { !TrackParser.isURL($0.query) },
-                        target: $model.draftTarget) {
+                        searches: model.draftTracks.isEmpty || model.draftTracks.contains { !TrackParser.isURL($0.query) }) {
                 model.startPasteListJob()
             }
         }

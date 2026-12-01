@@ -6,6 +6,8 @@ import SetlistCore
 struct HistoryRow: View {
     let job: Job
     var isRenaming = false
+    /// The folder Text, Link or YouTube Set will download into: outlined, with a download mark.
+    var isAddTarget = false
     /// Called when an in-place rename ends: the new name, or nil when it was cancelled.
     var onRenameEnded: (String?) -> Void = { _ in }
 
@@ -46,10 +48,23 @@ struct HistoryRow: View {
             Spacer()
             if inProgress {
                 ProgressView().controlSize(.mini)
+            } else if isAddTarget {
+                Image(systemName: "arrow.down.circle.fill")
+                    .foregroundStyle(.tint)
+                    .help("New songs go into this folder")
             } else if job.retryableCount > 0 {
                 Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange)
             }
         }
+        .padding(.vertical, isAddTarget ? 3 : 0)
+        .overlay {
+            if isAddTarget {
+                RoundedRectangle(cornerRadius: 6)
+                    .strokeBorder(.tint, lineWidth: 1.5)
+                    .padding(.horizontal, -6)
+            }
+        }
+        .accessibilityValue(isAddTarget ? "New songs go here" : "")
     }
 
     private func finish() {

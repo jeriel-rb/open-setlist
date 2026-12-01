@@ -4,10 +4,10 @@ import SetlistCore
 struct JobProgressView: View {
     @Environment(AppModel.self) private var model
     @Environment(Player.self) private var player
-    @Environment(\.openWindow) private var openWindow
+    @Environment(\.undoManager) private var undoManager
     let job: Job
     @State private var selectedTracks = Set<TrackRow.ID>()
-    /// Songs whose stems and copies are folded away.
+    /// Songs whose stems and copies are folded away. They start open.
     @State private var collapsed = Set<UUID>()
     /// The song being renamed from the right-click menu, and the name being typed for it.
     @State private var renaming: Track?
@@ -96,22 +96,13 @@ struct JobProgressView: View {
                     }
                     .help("Download the failed and cancelled tracks again.")
                 }
-                if !model.isBusy(job), job.kind != .youtubeSet {
+                if !model.isBusy(job), model.addableJobs.contains(where: { $0.id == job.id }) {
                     Button {
                         model.addSongs(to: job)
                     } label: {
                         Label("Add Songs…", systemImage: "plus")
                     }
                     .help("Paste more links and download them into this folder.")
-                }
-                if job.tracks.contains(where: { $0.status == .done }) {
-                    Button {
-                        openWindow(id: "mixer", value: job.id)
-                    } label: {
-                        Label("Mixer", systemImage: "slider.horizontal.3")
-                    }
-                    .disabled(!model.canMix(job))
-                    .help(model.canMix(job) ? "Mix stems from this folder's songs into a new song." : "Extract stems from a song first (right-click it).")
                 }
                 if !model.isBusy(job), job.tracks.contains(where: { $0.status == .done }) {
                     if model.isRekordboxInstalled {
@@ -136,31 +127,50 @@ struct JobProgressView: View {
                 ProgressView(value: Double(finished), total: Double(max(job.tracks.count, 1)))
             }
 
+            if let trashed = model.lastTrashed, trashed.jobID == job.id {
+                HStack(spacing: 10) {
+                    Image(systemName: "trash").foregroundStyle(.secondary)
+                    Text(trashed.summary)
+                    Spacer()
+                    Button("Undo") { model.restore(trashed) }
+                        .controlSize(.small)
+                        .help("Put them back (⌘Z). The files come out of the Trash.")
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
+                .transition(.opacity)
+            }
+
             Table(of: TrackRow.self, selection: $selectedTracks, sortOrder: $sortOrder) {
                 TableColumn("", value: \.statusRank) { row in
-                    if let derived = row.derived {
-                        DerivedStatusIcon(status: derived.status)
-                    } else {
-                        StatusIcon(status: row.track.status)
+                    // Every row keeps the chevron's space, so all rows line up as in Finder's list view.
+                    HStack(spacing: 6) {
+                        if row.derived == nil, row.track.derived?.isEmpty == false {
+                            DisclosureChevron(isOpen: !collapsed.contains(row.track.id)) { toggleCopies(of: row.track) }
+                        } else {
+                            Color.clear.frame(width: DisclosureChevron.width, height: 1)
+                        }
+                        StatusIcon(status: row.status)
                     }
                 }
-                .width(22)
+                .width(44)
                 TableColumn("#", value: \.index) { row in
-                    if row.derived == nil {
-                        Text(String(format: "%02d", row.track.index)).monospacedDigit().foregroundStyle(.secondary)
-                    }
+                    Text(row.number).monospacedDigit().foregroundStyle(.secondary)
                 }
-                .width(32)
+                .width(40)
+                // Only a mix has times. Hidden, not zero wide: a zero-wide column still leaves an empty gap.
+                // (A column inside `if` needs macOS 14.4.)
                 TableColumn("Time", value: \.startOrLast) { row in
                     if row.derived == nil {
                         Text(row.track.start.map(JobStore.timestamp) ?? "").monospacedDigit().foregroundStyle(.secondary)
                     }
                 }
-                .width(job.kind == .youtubeSet ? 64 : 0)
+                .width(64)
+                .defaultVisibility(job.kind == .youtubeSet ? .visible : .hidden)
                 TableColumn("Track", value: \.displayName) { row in
-                    // The model is handed over, not read from the environment: child rows that a disclosure
-                    // opens are built inside AppKit's animation, where the environment is not there yet
-                    // ("No Observable object of type AppModel found", a crash).
+                    // The model is handed over, not read from the environment, which is not always there yet
+                    // when AppKit builds a row ("No Observable object of type AppModel found", a crash).
                     TrackNameCell(row: row, job: job, model: model)
                 }
                 TableColumn("BPM", value: \.bpmOrLast) { row in
@@ -189,18 +199,7 @@ struct JobProgressView: View {
                 }
                 .width(84)
             } rows: {
-                ForEach(rows) { row in
-                    if let children = row.children {
-                        // Stems and copies start open; a closed song stays closed until it is opened again.
-                        DisclosureTableRow(row, isExpanded: Binding(
-                            get: { !collapsed.contains(row.id) },
-                            set: { open in if open { collapsed.remove(row.id) } else { collapsed.insert(row.id) } })) {
-                            ForEach(children) { TableRow($0) }
-                        }
-                    } else {
-                        TableRow(row)
-                    }
-                }
+                ForEach(rows) { TableRow($0) }
             }
             .tableStyle(.inset(alternatesRowBackgrounds: true))
             // Double-click (the primary action) previews a downloaded song in the mini player.
@@ -223,13 +222,14 @@ struct JobProgressView: View {
                 if !files.isEmpty {
                     Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting(files) }
                 }
+                if !files.isEmpty {
+                    // Songs and stems alike: each goes on a lane of its own in the open mix.
+                    Button(files.count == 1 ? "Add to Mixer" : "Add \(files.count) to Mixer") { addToMixer(picked) }
+                }
                 if !withFiles.isEmpty {
                     Button("Find Hot Cues") { model.findCues(for: Set(withFiles.map(\.id)), in: job) }
                         .disabled(!model.canEditTracks(of: job))
                     Divider()
-                    Button("Open in Mixer") { openWindow(id: "mixer", value: job.id) }
-                        .disabled(!model.canMix(job))
-                        .help(model.canMix(job) ? "" : "Extract stems first.")
                     Button("Extract Stems…") { model.extractRequest = (job, withFiles) }
                         .disabled(!model.canEditTracks(of: job))
                     if withFiles.count == 1, let track = withFiles.first {
@@ -241,8 +241,7 @@ struct JobProgressView: View {
                 if !picked.isEmpty {
                     Divider()
                     Button(deleteTitle(songs: songs.count, copies: copies.count), role: .destructive) {
-                        if !copies.isEmpty { model.deleteDerived(Set(copies.compactMap(\.derived?.id)), in: job) }
-                        if !songs.isEmpty { model.delete(songs, from: job) }
+                        model.delete(songs: songs, copies: Set(copies.compactMap(\.derived?.id)), from: job, undoManager: undoManager)
                         selectedTracks.subtract(ids)
                     }
                     .disabled(!model.canEditTracks(of: job))
@@ -250,18 +249,7 @@ struct JobProgressView: View {
             } primaryAction: { ids in
                 if let row = allRows.first(where: { ids.contains($0.id) }) { play(row) }
             }
-            // ⌘⌫ moves the selected songs to the Trash, as in Finder.
-            .onKeyPress(.delete, phases: .down) { press in
-                guard press.modifiers.contains(.command), model.canEditTracks(of: job) else { return .ignored }
-                let picked = allRows.filter { selectedTracks.contains($0.id) }
-                guard !picked.isEmpty else { return .ignored }
-                let copies = picked.compactMap(\.derived?.id)
-                if !copies.isEmpty { model.deleteDerived(Set(copies), in: job) }
-                let songs = picked.filter { $0.derived == nil }.map(\.track)
-                if !songs.isEmpty { model.delete(songs, from: job) }
-                selectedTracks.removeAll()
-                return .handled
-            }
+
             // Space plays the selected song, or pauses and resumes it when it is the one playing.
             .onKeyPress(.space) {
                 guard let row = selectedRow else { return .ignored }
@@ -281,8 +269,9 @@ struct JobProgressView: View {
             }
             // Left and right jump through the playing song by 8 bars, one phrase, so each press lands on the
             // next section (intro, build-up, drop). With Shift it is 1 bar, for lining up exactly.
+            // With nothing playing they fold and unfold the selected song's stems, as in Finder.
             .onKeyPress(keys: [.leftArrow, .rightArrow]) { press in
-                guard let playing = player.fileURL else { return .ignored }
+                guard let playing = player.fileURL else { return foldWithArrow(open: press.key == .rightArrow) }
                 let track = allRows.first { file(of: $0) == playing }?.track ?? selectedRow?.track
                 let length = (track ?? Track(index: 0, query: "")).seconds(forBars: press.modifiers.contains(.shift) ? 1 : 8)
                 let target = player.currentTime + (press.key == .rightArrow ? length : -length)
@@ -296,17 +285,6 @@ struct JobProgressView: View {
             }
         }
         .padding(20)
-        #if DEBUG
-        // `-debugToggleRows YES` folds every song at launch and opens them again, the way clicks on the
-        // disclosure triangles do, for crash hunting without a mouse.
-        .onAppear {
-            guard UserDefaults.standard.bool(forKey: "debugToggleRows") else { return }
-            collapsed = Set(job.tracks.map(\.id))
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { withAnimation { collapsed = [] } }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { withAnimation { collapsed = Set(job.tracks.map(\.id)) } }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { withAnimation { collapsed = [] } }
-        }
-        #endif
         // A text field keeps focus when you click bare window background, so end the edit here.
         .contentShape(Rectangle())
         .onTapGesture { titleFocused = false }
@@ -318,6 +296,15 @@ struct JobProgressView: View {
         .background {
             Button("Find") { searching = true }
                 .keyboardShortcut("f", modifiers: .command)
+                .opacity(0)
+                .frame(width: 0, height: 0)
+                .accessibilityHidden(true)
+            // ⌘⌫ moves the selected songs and copies to the macOS Trash, as in Finder; ⌘Z puts them back.
+            // A shortcut, not `onKeyPress`: a key pressed with ⌘ goes to the window's shortcuts and never
+            // reaches the table. Off while a text field is being typed in, where ⌘⌫ deletes to the line start.
+            Button("Move to Trash") { deleteSelected() }
+                .keyboardShortcut(.delete, modifiers: .command)
+                .disabled(selectedTracks.isEmpty || titleFocused || searching || renaming != nil || !model.canEditTracks(of: job))
                 .opacity(0)
                 .frame(width: 0, height: 0)
                 .accessibilityHidden(true)
@@ -346,19 +333,82 @@ struct JobProgressView: View {
         }
     }
 
-    /// The songs shown, sorted as the table asks, each with its stems and key copies underneath.
+    /// The songs shown, sorted as the table asks, each followed by its stems and key copies unless it is folded.
+    /// Songs are sorted first, so a copy always stays right under its song.
     private var rows: [TrackRow] {
-        shownTracks.map { track in
-            let children = (track.derived ?? []).map { TrackRow(track: track, derived: $0, children: nil) }
-            return TrackRow(track: track, derived: nil, children: children.isEmpty ? nil : children)
-        }
-        .sorted(using: sortOrder)
+        shownTracks.map { TrackRow(track: $0, derived: nil) }
+            .sorted(using: sortOrder)
+            .flatMap { song in
+                let copies = collapsed.contains(song.track.id) ? [] : (song.track.derived ?? [])
+                return [song] + copies.map { TrackRow(track: song.track, derived: $0) }
+            }
     }
 
-    /// Every row, songs and their copies, flat.
-    private var allRows: [TrackRow] {
-        rows.flatMap { [$0] + ($0.children ?? []) }
+    /// Folds or unfolds a song's stems and copies. A copy that folds away is no longer selected, so
+    /// ⌘⌫ never deletes something that is not on screen.
+    private func toggleCopies(of track: Track) {
+        if collapsed.remove(track.id) == nil {
+            collapsed.insert(track.id)
+            selectedTracks.subtract((track.derived ?? []).map(\.id))
+        }
     }
+
+    /// Left and right arrows with nothing playing: fold or unfold the selected song. Left on a copy goes to its song.
+    private func foldWithArrow(open: Bool) -> KeyPress.Result {
+        guard let row = selectedRow else { return .ignored }
+        if let _ = row.derived {
+            guard !open else { return .ignored }
+            selectedTracks = [row.track.id]
+            return .handled
+        }
+        guard row.track.derived?.isEmpty == false, collapsed.contains(row.track.id) == open else { return .ignored }
+        toggleCopies(of: row.track)
+        return .handled
+    }
+
+    /// Puts the songs and stems on lanes of their own in the open mix (a new one when there is none),
+    /// one after another from bar 0, and opens the mixer.
+    private func addToMixer(_ rows: [TrackRow]) {
+        var mix = model.openMix ?? model.newMix()
+        // Each song starts where the one before it ends; the song and its stems share that start, so they
+        // line up. The rows come in table order: a song, then its stems.
+        var bar = 0.0
+        var song: UUID?
+        var songBars = 0.0
+        for row in rows {
+            if row.track.id != song {
+                bar += songBars
+                song = row.track.id
+                songBars = 0
+            }
+            let item = AppModel.MixItem(jobID: job.id, trackID: row.track.id, derivedID: row.derived?.id)
+            guard let source = model.source(of: item), let clip = model.wholeClip(item, at: bar) else { continue }
+            if mix.lanes.allSatisfy(\.clips.isEmpty), mix.bpm == nil {
+                mix.bpm = source.bpm
+                mix.key = source.key
+            }
+            var stem: StemKind?
+            if case let .stem(kind) = source.derived?.kind { stem = kind }
+            var lane = MixLane(name: source.derived?.kind.displayName ?? source.track.displayName, kind: stem)
+            lane.clips = [clip]
+            mix.lanes.append(lane)
+            songBars = max(songBars, (clip.length / model.rate(of: clip, in: mix) / mix.barLength).rounded())
+        }
+        model.saveMix(mix)
+        model.selection = .mixer
+    }
+
+    private func deleteSelected() {
+        guard model.canEditTracks(of: job) else { return }
+        let picked = allRows.filter { selectedTracks.contains($0.id) }
+        guard !picked.isEmpty else { return }
+        model.delete(songs: picked.filter { $0.derived == nil }.map(\.track), copies: Set(picked.compactMap(\.derived?.id)),
+                     from: job, undoManager: undoManager)
+        selectedTracks.removeAll()
+    }
+
+    /// Every row, songs and their copies.
+    private var allRows: [TrackRow] { rows }
 
     /// The one selected row, when exactly one is selected.
     private var selectedRow: TrackRow? {
@@ -371,13 +421,13 @@ struct JobProgressView: View {
         return model.file(of: row.track, in: job)
     }
 
+    /// The menu says where the files go, like Finder's: the macOS Trash, from where ⌘Z brings them back.
     private func deleteTitle(songs: Int, copies: Int) -> String {
         switch (songs, copies) {
-        case (1, 0): "Delete"
-        case (_, 0): "Delete \(songs) Songs"
-        case (0, 1): "Delete Copy"
-        case (0, _): "Delete \(copies) Copies"
-        default: "Delete \(songs + copies) Items"
+        case (1, 0), (0, 1): "Move to Trash"
+        case (_, 0): "Move \(songs) Songs to Trash"
+        case (0, _): "Move \(copies) Stems to Trash"
+        default: "Move \(songs + copies) Items to Trash"
         }
     }
 
@@ -509,14 +559,27 @@ struct MixStatusView: View {
     }
 }
 
-/// A line of the songs table: a song, or one of its stems or key copies underneath it.
+/// A line of the songs table: a song, or one of its stems or key copies right under it.
 struct TrackRow: Identifiable {
     let track: Track
     let derived: DerivedFile?
-    let children: [TrackRow]?
 
     var id: UUID { derived?.id ?? track.id }
     var displayName: String { derived.map { track.displayName + $0.kind.suffix } ?? track.displayName }
+    /// "19" for a song; "19.V", "19.D", "19.B", "19.O" for its stems and "19.K" for a key copy.
+    var number: String {
+        let song = String(format: "%02d", track.index)
+        return derived.map { song + "." + $0.kind.letter } ?? song
+    }
+    /// A copy's state in the same marks a song uses: working, done or failed.
+    var status: TrackStatus {
+        guard let derived else { return track.status }
+        switch derived.status {
+        case .working: return .analyzing
+        case .done: return .done
+        case .failed: return .failed
+        }
+    }
     var bpm: Int? { derived.map { $0.bpm ?? track.bpm } ?? track.bpm }
     var bpmText: String { bpm.map { String($0) } ?? "" }
     var key: String? { derived.map { $0.key ?? track.key } ?? track.key }
@@ -541,6 +604,14 @@ extension DerivedKind {
         case .key: "tuningfork"
         }
     }
+
+    /// The letter after the song's number in the # column.
+    var letter: String {
+        switch self {
+        case let .stem(kind): String(kind.displayName.prefix(1))
+        case .key: "K"
+        }
+    }
 }
 
 /// The Track column: the song's name and what is happening to it, or a copy's kind and state.
@@ -552,10 +623,8 @@ private struct TrackNameCell: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
             if let derived = row.derived {
-                HStack(spacing: 6) {
-                    Image(systemName: derived.kind.icon).foregroundStyle(.secondary).font(.caption)
-                    Text(derived.kind.displayName).lineLimit(1)
-                }
+                // Named like its file, "Artist - Title [Vocals]", so it reads as a song of its own.
+                Text(row.displayName).lineLimit(1)
                 if let note = derived.note, !note.isEmpty {
                     Text(note).font(.caption).foregroundStyle(derived.status == .failed ? .red : .secondary).lineLimit(1)
                 } else if derived.status == .done, model.file(of: derived, in: job) == nil {
@@ -582,16 +651,24 @@ private struct TrackNameCell: View {
     }
 }
 
-/// The status mark of a stem or key copy.
-private struct DerivedStatusIcon: View {
-    let status: DerivedStatus
+/// The chevron that folds a song's stems and copies, like the one in Finder's list view.
+private struct DisclosureChevron: View {
+    static let width: CGFloat = 12
+    let isOpen: Bool
+    let toggle: () -> Void
 
     var body: some View {
-        switch status {
-        case .working: ProgressView().controlSize(.mini)
-        case .done: Image(systemName: "arrow.turn.down.right").foregroundStyle(.secondary).font(.caption)
-        case .failed: Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.red)
+        Button(action: toggle) {
+            Image(systemName: "chevron.right")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .rotationEffect(.degrees(isOpen ? 90 : 0))
+                .frame(width: Self.width, height: 16)
+                .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .help(isOpen ? "Hide the stems and copies" : "Show the stems and copies")
+        .accessibilityLabel(isOpen ? "Collapse" : "Expand")
     }
 }
 

@@ -21,7 +21,7 @@ struct LinkView: View {
     var body: some View {
         @Bindable var model = model
         VStack(alignment: .leading, spacing: 12) {
-            AddingToBanner(target: $model.linkTarget)
+            AddingToBanner()
             DraftHeader(title: "Paste links",
                         detail: "YouTube, SoundCloud or Spotify. One link per line. Playlists and albums are opened up into their songs. Spotify songs are found on YouTube, since Spotify serves no audio.")
 
@@ -53,8 +53,7 @@ struct LinkView: View {
                         count: model.readyTracks(model.linkTracks, in: .text).count,
                         skipped: model.skippedCount(model.linkTracks, in: .text),
                         // Spotify links come back as song names, which are then searched for.
-                        searches: model.linkTracks.contains { !TrackParser.isURL($0.query) },
-                        target: $model.linkTarget) {
+                        searches: model.linkTracks.contains { !TrackParser.isURL($0.query) }) {
                 model.startLinkJob()
             }
         }

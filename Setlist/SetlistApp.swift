@@ -17,16 +17,6 @@ struct SetlistApp: App {
         .windowToolbarStyle(.unified)
         .commands { HelpCommands(model: model) }
 
-        // One mixer window per folder, keyed by the folder's id.
-        WindowGroup("Mixer", id: "mixer", for: UUID.self) { $jobID in
-            if let jobID {
-                MixerView(jobID: jobID)
-                    .environment(model)
-                    .environment(player)
-            }
-        }
-        .windowResizability(.contentMinSize)
-
         Window("Setlist Help", id: HelpCommands.windowID) {
             HelpView()
         }

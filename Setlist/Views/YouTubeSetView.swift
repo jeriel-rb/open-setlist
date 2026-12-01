@@ -8,6 +8,10 @@ struct YouTubeSetView: View {
     var body: some View {
         @Bindable var model = model
         VStack(alignment: .leading, spacing: 12) {
+            // Songs from a posted tracklist can join the folder; a mix Shazam listens to always gets its own.
+            AddingToBanner(unavailable: model.setTracks.isEmpty
+                           ? "A posted tracklist is added to **\(model.addTargetJob?.name ?? "")**. A mix Shazam has to listen to gets a folder of its own."
+                           : nil)
             DraftHeader(title: "Identify a mix",
                         detail: "Paste the link of a DJ set or mix. A tracklist posted in the description or comments is used when there is one. Otherwise the mix is downloaded and Shazam names its songs one by one; each appears in History and downloads as soon as it is found.")
 
