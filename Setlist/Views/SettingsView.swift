@@ -14,6 +14,8 @@ struct SettingsView: View {
                 .tabItem { Label("Hot Cues", systemImage: "diamond.fill") }
             SettingsTab { StemSettingsSection() }
                 .tabItem { Label("Stems", systemImage: "waveform.path.ecg") }
+            SettingsTab { MixerSettingsSection() }
+                .tabItem { Label("Mixer", systemImage: "slider.horizontal.3") }
             SettingsTab { RekordboxSettingsSection() }
                 .tabItem { Label("rekordbox", systemImage: "arrow.up.forward.app") }
             AdvancedSettings()
