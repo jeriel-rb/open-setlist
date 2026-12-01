@@ -39,11 +39,14 @@ struct MixerView: View {
     @State var visibleWidth: CGFloat = 700
     /// The track being dragged up or down, and how far.
     @State var reorder: LaneDrag?
+    /// Whose shortcuts the mixer uses: CapCut's, Ableton's, Audacity's or Logic's.
+    @AppStorage("mixerKeymap") var keymapName = MixerKeymap.capcut.rawValue
     @State private var emptyTargeted = false
 
     struct LaneDrag { let id: UUID; var dy: CGFloat }
 
     var mix: Mix? { model.openMix }
+    var keymap: MixerKeymap { MixerKeymap(rawValue: keymapName) ?? .capcut }
 
     var body: some View {
         Group {
@@ -119,10 +122,21 @@ struct MixerView: View {
             mixBar(mix)
             Divider()
             toolbar(mix, grid: grid)
-            if let id = selectedClip, let clip = clip(id), let source = model.source(of: clip) {
-                Divider()
-                clipBar(clip, source: source, mix: mix)
+            Divider()
+            // Always there, so selecting a clip (a drag does) never pushes the timeline down under the pointer.
+            Group {
+                if let id = selectedClip, let clip = clip(id), let source = model.source(of: clip) {
+                    clipBar(clip, source: source, mix: mix)
+                } else {
+                    Text("Select a clip (click its title) to see its tempo and key, and give it a key of its own.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 12)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                        .background(MixerStyle.panel)
+                }
             }
+            .frame(height: 62)
             Divider()
             arrangement(mix, grid: grid)
             if let failure {
@@ -132,7 +146,7 @@ struct MixerView: View {
                     .padding(.vertical, 6)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            Text("Drag songs or stems in from a folder · pinch or ⌘-scroll to zoom · click a waveform to move the playhead · drag a clip's title to move it, its edges to trim · ⌘B cuts at the playhead · drag a track's name to reorder")
+            Text("Drag songs or stems in from a folder · pinch or ⌘-scroll to zoom · click a waveform to move the playhead · drag a clip's title to move it, its edges to trim · \(keymap.combo(for: .cut)?.display ?? "") cuts at the playhead (\(keymap.displayName) shortcuts) · drag a track's name to reorder")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
@@ -230,7 +244,7 @@ struct MixerView: View {
                          onMove: { id, bar in moveClip(id, inLane: lane.id, toBar: bar) },
                          onTrim: { id, startBar, endBar in trimClip(id, inLane: lane.id, startBar: startBar, endBar: endBar) },
                          onDrop: { item, bar in add(item, toLane: lane.id, atBar: bar) },
-                         menu: { clip in AnyView(clipMenu(clip)) })
+                         menu: { clip, hints in AnyView(clipMenu(clip, hints: hints)) })
         }
         .offset(y: dragging ? reorder?.dy ?? 0 : 0)
         .zIndex(dragging ? 1 : 0)

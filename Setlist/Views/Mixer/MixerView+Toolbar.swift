@@ -64,7 +64,7 @@ extension MixerView {
     /// Audacity's toolbar: play, stop, to the start and the end, the time, snapping and zoom.
     func toolbar(_ mix: Mix, grid: MixEngine.Grid) -> some View {
         HStack(spacing: 6) {
-            ToolButton(symbol: engine.isPlaying ? "pause.fill" : "play.fill", help: "Play or pause (Space)",
+            ToolButton(symbol: engine.isPlaying ? "pause.fill" : "play.fill", help: "Play or pause\(hint(.playPause))",
                        tint: engine.isPlaying ? nil : .green) { togglePlay() }
                 .disabled(!canPlay)
             ToolButton(symbol: "stop.fill", help: "Stop and go back to the start") { stop() }
@@ -87,14 +87,29 @@ extension MixerView {
 
             Divider().frame(height: 18).padding(.horizontal, 6)
 
-            ToolButton(symbol: "plus.magnifyingglass", help: "Zoom in (⌘+, pinch or ⌘-scroll)") { zoomFromToolbar(1.5, mix: mix, duration: grid.duration) }
-            ToolButton(symbol: "minus.magnifyingglass", help: "Zoom out (⌘−)") { zoomFromToolbar(1 / 1.5, mix: mix, duration: grid.duration) }
-            ToolButton(symbol: "arrow.left.and.right", help: "Fit the whole mix (⌘0)") { fitMix() }
+            ToolButton(symbol: "plus.magnifyingglass", help: "Zoom in\(hint(.zoomIn)), pinch or ⌘-scroll") { zoomFromToolbar(1.5, mix: mix, duration: grid.duration) }
+            ToolButton(symbol: "minus.magnifyingglass", help: "Zoom out\(hint(.zoomOut))") { zoomFromToolbar(1 / 1.5, mix: mix, duration: grid.duration) }
+            ToolButton(symbol: "arrow.left.and.right", help: "Fit the whole mix\(hint(.zoomFit))") { fitMix() }
+
+            Divider().frame(height: 18).padding(.horizontal, 6)
+
+            ToolButton(symbol: "scissors", help: "Cut at the playhead\(hint(.cut))") { cutAtPlayhead() }
             Spacer()
+            Picker("Shortcuts", selection: $keymapName) {
+                ForEach(MixerKeymap.allCases) { map in Text("\(map.displayName) shortcuts").tag(map.rawValue) }
+            }
+            .labelsHidden()
+            .fixedSize()
+            .help(MixerAction.allCases.compactMap { action in keymap.combo(for: action).map { "\(action.title): \($0.display)" } }.joined(separator: "\n"))
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
         .background(MixerStyle.panel)
+    }
+
+    /// " (⌘B)" for an action in the chosen preset; nothing when it has no key there.
+    func hint(_ action: MixerAction) -> String {
+        keymap.combo(for: action).map { " (\($0.display))" } ?? ""
     }
 
     /// The selected clip: its song's own tempo and key, what it plays at in the mix, and a key and tempo of

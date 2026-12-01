@@ -334,26 +334,75 @@ extension MixerView {
 
     // MARK: Shortcuts
 
-    /// Hidden buttons carry the editing shortcuts. They are window-wide key equivalents, so they reach
-    /// past a focused text field: each is off while one is typed in (and when it has nothing to act
-    /// on), so the key goes to the field and ⌘C copies text there, not the clip.
+    /// Does one of the keyboard's actions.
+    func perform(_ action: MixerAction) {
+        guard let mix else { return }
+        let duration = model.mixGrid(for: mix).duration
+        switch action {
+        case .playPause: togglePlay()
+        case .cut: cutAtPlayhead()
+        case .trimStart: trimToPlayhead(start: true)
+        case .trimEnd: trimToPlayhead(start: false)
+        case .duplicate: duplicate()
+        case .copy: copy()
+        case .paste: paste()
+        case .delete: deleteSelected()
+        case .muteClip: if let id = selectedClip { toggleMute(id) }
+        case .zoomIn: zoomFromToolbar(1.5, mix: mix, duration: duration)
+        case .zoomOut: zoomFromToolbar(1 / 1.5, mix: mix, duration: duration)
+        case .zoomFit: fitMix()
+        case .toStart: moveTo(0)
+        case .toEnd: moveTo(duration)
+        }
+    }
+
+    /// CapCut's Q and W: drops what is left (or right) of the playhead from the selected clip, or from
+    /// every clip under the playhead when none is selected.
+    func trimToPlayhead(start: Bool) {
+        guard let mix else { return }
+        let bar = (scrubbing ?? engine.currentTime) / mix.barLength
+        let under = { (clip: MixClip) -> Bool in
+            clip.at < bar && bar < clip.at + clip.length / model.rate(of: clip, in: mix) / mix.barLength
+        }
+        var targets = selectedClip.flatMap(clip).map { [$0] }?.filter(under) ?? []
+        if targets.isEmpty { targets = mix.lanes.flatMap(\.clips).filter(under) }
+        guard !targets.isEmpty else {
+            failure = "Put the playhead on a clip to trim it there."
+            return
+        }
+        failure = nil
+        let rates = Dictionary(uniqueKeysWithValues: targets.map { ($0.id, model.rate(of: $0, in: mix)) })
+        edit { m in
+            for target in targets {
+                guard let li = m.lanes.firstIndex(where: { $0.clips.contains { $0.id == target.id } }) else { continue }
+                m.lanes[li].trim(clipID: target.id, startBar: start ? bar : nil, endBar: start ? nil : bar,
+                                 barLength: m.barLength, rate: rates[target.id] ?? 1)
+            }
+        }
+    }
+
+    /// Whether an action has something to act on right now. A shortcut that is off lets its key through.
+    func isAvailable(_ action: MixerAction) -> Bool {
+        switch action {
+        case .playPause: canPlay
+        case .duplicate, .copy, .delete, .muteClip: selectedClip != nil
+        case .paste: clipboard != nil
+        default: true
+        }
+    }
+
+    /// Hidden buttons carry the shortcuts of the chosen preset. They are window-wide key equivalents, so
+    /// they reach past a focused text field: all are off while the tempo is typed in, and each is off
+    /// when it has nothing to act on, so the key goes where it belongs.
     func shortcuts(mix: Mix, grid: MixEngine.Grid) -> some View {
-        let typingNow = typingTempo
-        let noClip = typingNow || selectedClip == nil
-        return Group {
-            Button("Play") { togglePlay() }.keyboardShortcut(.space, modifiers: []).disabled(typingNow || !canPlay)
-            // ⌘B as in CapCut, ⌘I as in Audacity: cut at the playhead.
-            Button("Cut") { cutAtPlayhead() }.keyboardShortcut("b", modifiers: .command).disabled(typingNow)
-            Button("Cut ") { cutAtPlayhead() }.keyboardShortcut("i", modifiers: .command).disabled(typingNow)
-            Button("Duplicate") { duplicate() }.keyboardShortcut("d", modifiers: .command).disabled(noClip)
-            Button("Copy") { copy() }.keyboardShortcut("c", modifiers: .command).disabled(noClip)
-            Button("Paste") { paste() }.keyboardShortcut("v", modifiers: .command).disabled(typingNow || clipboard == nil)
-            Button("Delete") { deleteSelected() }.keyboardShortcut(.delete, modifiers: []).disabled(noClip)
-            Button("Zoom In") { zoomFromToolbar(1.5, mix: mix, duration: grid.duration) }.keyboardShortcut("=", modifiers: .command)
-            Button("Zoom Out") { zoomFromToolbar(1 / 1.5, mix: mix, duration: grid.duration) }.keyboardShortcut("-", modifiers: .command)
-            Button("Fit") { fitMix() }.keyboardShortcut("0", modifiers: .command)
-            Button("Start") { moveTo(0) }.keyboardShortcut(.home, modifiers: []).disabled(typingNow)
-            Button("End") { moveTo(grid.duration) }.keyboardShortcut(.end, modifiers: []).disabled(typingNow)
+        Group {
+            ForEach(MixerAction.allCases, id: \.self) { action in
+                if let combo = keymap.combo(for: action) {
+                    Button(action.title) { perform(action) }
+                        .keyboardShortcut(combo.shortcut)
+                        .disabled(typingTempo || !isAvailable(action))
+                }
+            }
         }
         .opacity(0)
         .frame(width: 0, height: 0)

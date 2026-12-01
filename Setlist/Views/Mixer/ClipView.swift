@@ -25,7 +25,10 @@ struct ClipView: View {
     let onTrim: (Bool, CGFloat, Bool) -> Void
     /// Where in the visible part, and whether the drag is over.
     let onSeek: (CGFloat, Bool) -> Void
+    /// The clip's actions, for the title bar's "…".
     let menu: AnyView
+    /// The same with their shortcuts shown, for a right-click.
+    let contextMenu: AnyView
 
     private var tint: Color { muted ? Color(white: 0.55) : color }
 
@@ -46,7 +49,7 @@ struct ClipView: View {
         .overlay(UnevenRoundedRectangle(topLeadingRadius: showsStart ? 4 : 0, bottomLeadingRadius: showsStart ? 4 : 0,
                                         bottomTrailingRadius: showsEnd ? 4 : 0, topTrailingRadius: showsEnd ? 4 : 0)
             .strokeBorder(selected ? Color.white : tint.opacity(0.5), lineWidth: selected ? 1.5 : 1))
-        .contextMenu { menu }
+        .contextMenu { contextMenu }
     }
 
     /// Select, drag to move, "…" for the clip's menu.
@@ -69,7 +72,9 @@ struct ClipView: View {
         .overlay(selected ? Color.white.opacity(0.45) : .clear)
         .contentShape(Rectangle())
         .onTapGesture(perform: onSelect)
-        .gesture(DragGesture(minimumDistance: 2)
+        // Measured in the window, not in this view: the view moves with the drag, and a distance measured in
+        // a moving view jumps back and forth every frame (the clip flickers).
+        .gesture(DragGesture(minimumDistance: 2, coordinateSpace: .global)
             .onChanged { onMove($0.translation.width, false) }
             .onEnded { onMove($0.translation.width, true) })
         .onHover { inside in if inside { NSCursor.openHand.push() } else { NSCursor.pop() } }
@@ -80,7 +85,7 @@ struct ClipView: View {
         Color.clear
             .frame(width: 6)
             .contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 1)
+            .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
                 .onChanged { onTrim(start, $0.translation.width, false) }
                 .onEnded { onTrim(start, $0.translation.width, true) })
             .onHover { inside in if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() } }

@@ -12,6 +12,20 @@ struct MixerSnap {
     }
 }
 
+extension KeyCombo {
+    /// The combo as SwiftUI takes it.
+    var shortcut: KeyboardShortcut {
+        let named: [String: KeyEquivalent] = ["space": .space, "delete": .delete, "home": .home, "end": .end,
+                                              "return": .return, "left": .leftArrow, "right": .rightArrow]
+        var flags: EventModifiers = []
+        if modifiers.contains(.command) { flags.insert(.command) }
+        if modifiers.contains(.shift) { flags.insert(.shift) }
+        if modifiers.contains(.option) { flags.insert(.option) }
+        if modifiers.contains(.control) { flags.insert(.control) }
+        return KeyboardShortcut(named[key] ?? KeyEquivalent(Character(key)), modifiers: flags)
+    }
+}
+
 /// A square toolbar button with an SF Symbol, like Audacity's transport and tool buttons.
 struct ToolButton: View {
     let symbol: String

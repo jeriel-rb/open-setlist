@@ -66,9 +66,15 @@ extension MixerView {
         if to != from { edit { $0.moveLane(from: from, to: to) } }
     }
 
-    /// A clip's menu, from its title bar's "…" or a right-click.
+    /// A clip's menu, from its title bar's "…" or a right-click. `hints` shows each action's shortcut; only
+    /// the right-click menu does, because a "…" menu's shortcuts would be live for every clip at once.
     @ViewBuilder
-    func clipMenu(_ clip: MixClip) -> some View {
+    func clipMenu(_ clip: MixClip, hints: Bool) -> some View {
+        let key = { (action: MixerAction) in hints ? keymap.combo(for: action)?.shortcut : nil }
+        let on = { (action: MixerAction) in
+            selectedClip = clip.id
+            perform(action)
+        }
         if clip.derivedID == nil {
             if model.isSeparating(clip) {
                 Text("Making stems…")
@@ -77,20 +83,14 @@ extension MixerView {
             }
             Divider()
         }
-        Button("Cut at Playhead") {
-            selectedClip = clip.id
-            cutAtPlayhead()
-        }
-        Button(clip.muted ? "Unmute Clip" : "Mute Clip") { toggleMute(clip.id) }
-        Button("Duplicate") {
-            selectedClip = clip.id
-            duplicate()
-        }
-        Button("Copy") { clipboard = clip }
+        Button("Cut at Playhead") { on(.cut) }.keyboardShortcut(key(.cut))
+        Button("Trim Start to Playhead") { on(.trimStart) }.keyboardShortcut(key(.trimStart))
+        Button("Trim End to Playhead") { on(.trimEnd) }.keyboardShortcut(key(.trimEnd))
         Divider()
-        Button("Delete", role: .destructive) {
-            selectedClip = clip.id
-            deleteSelected()
-        }
+        Button(clip.muted ? "Unmute Clip" : "Mute Clip") { on(.muteClip) }.keyboardShortcut(key(.muteClip))
+        Button("Duplicate") { on(.duplicate) }.keyboardShortcut(key(.duplicate))
+        Button("Copy") { on(.copy) }.keyboardShortcut(key(.copy))
+        Divider()
+        Button("Delete", role: .destructive) { on(.delete) }.keyboardShortcut(key(.delete))
     }
 }

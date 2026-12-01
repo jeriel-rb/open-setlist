@@ -21,7 +21,8 @@ struct TimelineLane: View {
     let onMove: (UUID, Double) -> Void
     let onTrim: (UUID, Double?, Double?) -> Void
     let onDrop: (AppModel.MixItem, Double) -> Void
-    let menu: (MixClip) -> AnyView
+    /// A clip's menu; true shows the shortcuts (for a right-click).
+    let menu: (MixClip, Bool) -> AnyView
 
     @State private var drag: Drag?
     @State private var dragBar: Double = 0
@@ -101,7 +102,7 @@ struct TimelineLane: View {
                          selected = clip.id
                          onSeek(timeline.seconds(x: left + Double(x)), ended)
                      },
-                     menu: menu(clip))
+                     menu: menu(clip, false), contextMenu: menu(clip, true))
                 .frame(width: CGFloat(right - left), height: MixerStyle.laneHeight - 2)
                 // A track that is not heard (muted, or not soloed while another is) is drawn faded.
                 .opacity(mix.isAudible(lane) ? 1 : 0.4)

@@ -49,7 +49,8 @@ struct TrackHeaderView<Info: View>: View {
                 info()
             }
             .contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 4)
+            // In window coordinates: the header moves with the drag (see ClipView).
+            .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .global)
                 .onChanged { onReorder($0.translation.height, false) }
                 .onEnded { onReorder($0.translation.height, true) })
             .help("Drag up or down to move the track.")
